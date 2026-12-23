@@ -372,6 +372,70 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     }
   }
 
+  async function repairManifestUnlocked(
+    wikiId: string,
+    ctx: ModuleAuthContext
+  ): Promise<Outcome<{ doc: EngineDocument; graph: SourceFileGraph; manifest: { projectId: string; name: string; files: readonly { path: string; documentId: string; language: string; contentHash: string; revision: number }[] }; repaired: boolean }>> {
+    const m = await manifestForWiki(wikiId, ctx)
+    if (!m.ok) return m
+    const sourceDocs = await listAllDocuments({ wikiId, tags: [SOURCE_TAG] }, ctx)
+    if (!sourceDocs.ok) return sourceDocs
+    const files: { path: string; documentId: string; language: string; contentHash: string; revision: number }[] = m.value.manifest.files.map((f) => ({ ...f }))
+    const byDoc = new Set(files.map((f) => f.documentId))
+    const byPath = new Set(files.map((f) => f.path))
+    let repaired = false
+    const docs = [...sourceDocs.value].sort((a, b) => cmp(a.documentId, b.documentId))
+    for (const doc of docs) {
+      if (byDoc.has(doc.documentId)) continue
+      // Graphless revision-0 documents are uncommitted failed creates; clean up best-effort.
+      if (!doc.graph) {
+        if (doc.revision === 0) {
+          const del = await opts.engine.deleteDocument(doc.documentId, cleanCtx(ctx))
+          if (!del.ok && del.refusal.name !== 'DocumentNotFound') return del
+        }
+        continue
+      }
+      const view = await readSourceView(doc.documentId, ctx)
+      if (!view.ok) return view
+      const hv = validateGraph({ graph: view.value.graph, correlationId: ctx.correlationId })
+      if (!hv.ok) return refuse(hv.refusal.name, ctx, { subject: doc.documentId, detail: hv.refusal.detail })
+      const entryPath = view.value.graph.file.path
+      if (byPath.has(entryPath)) {
+        // Deterministic single mapping per path: keep the already-mapped document.
+        continue
+      }
+      files.push({
+        path: entryPath,
+        documentId: doc.documentId,
+        language: view.value.graph.file.language,
+        contentHash: hv.value.graphHash,
+        revision: doc.revision
+      })
+      byDoc.add(doc.documentId)
+      byPath.add(entryPath)
+      repaired = true
+    }
+    if (!repaired) return ok({ doc: m.value.doc, graph: m.value.graph, manifest: m.value.manifest, repaired: false })
+    const nextGraph = manifestGraphFor(m.value.graph, { projectId: m.value.manifest.projectId, name: m.value.manifest.name, files })
+    const enc = encodeGnosisGraph({ graph: nextGraph, documentId: m.value.doc.documentId, correlationId: ctx.correlationId })
+    if (!enc.ok) return refuse(enc.refusal.name, ctx, { detail: enc.refusal.detail })
+    const updated = await opts.engine.updateDocument({
+      documentId: m.value.doc.documentId,
+      baseRevision: m.value.doc.revision,
+      graph: toEngineGraph(enc.value),
+      title: m.value.doc.title,
+      tags: [...m.value.doc.tags],
+      ...prov(ctx)
+    }, ctx)
+    if (!updated.ok) return updated
+    return ok({
+      doc: updated.value,
+      graph: nextGraph,
+      manifest: { projectId: m.value.manifest.projectId, name: m.value.manifest.name, files },
+      repaired: true
+    })
+  }
+
   async function initializeManifestGraph(
     wikiId: string,
     doc: EngineDocument,
@@ -523,11 +587,13 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
       }
       const manifest = await ensureManifest(wiki.id, pid.value, body.name as string, ctx)
       if (!manifest.ok) return manifest
+      const repaired = await repairManifestUnlocked(wiki.id, ctx)
+      if (!repaired.ok) return repaired
       return ok({
         projectId: pid.value,
         wikiId: wiki.id,
         manifestDocumentId: manifest.value.doc.documentId,
-        revision: manifest.value.doc.revision,
+        revision: repaired.value.doc.revision,
         name: body.name
       })
     })
@@ -542,15 +608,20 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     const wikiRes = await findWikiByName(`emerald:${pid.value}`, ctx)
     if (!wikiRes.ok) return wikiRes
     if (!wikiRes.value) return refuse('ProjectNotFound', ctx, { subject: pid.value })
-    const manifest = await manifestForWiki(wikiRes.value.id, ctx)
-    if (!manifest.ok) return refuse(manifest.refusal.name === 'ProjectNotFound' ? 'ProjectNotFound' : manifest.refusal.name, ctx, { subject: pid.value })
-    if (manifest.value.manifest.projectId !== pid.value) return refuse('SchemaMismatch', ctx, { subject: pid.value, detail: 'manifest project mismatch' })
-    return ok({
-      projectId: pid.value,
-      wikiId: wikiRes.value.id,
-      manifestDocumentId: manifest.value.doc.documentId,
-      revision: manifest.value.doc.revision,
-      name: manifest.value.manifest.name
+    const wikiId = wikiRes.value.id
+    return await locks.with(pid.value, async () => {
+      const manifest = await manifestForWiki(wikiId, ctx)
+      if (!manifest.ok) return refuse(manifest.refusal.name === 'ProjectNotFound' ? 'ProjectNotFound' : manifest.refusal.name, ctx, { subject: pid.value })
+      if (manifest.value.manifest.projectId !== pid.value) return refuse('SchemaMismatch', ctx, { subject: pid.value, detail: 'manifest project mismatch' })
+      const repaired = await repairManifestUnlocked(wikiId, ctx)
+      if (!repaired.ok) return repaired
+      return ok({
+        projectId: pid.value,
+        wikiId,
+        manifestDocumentId: manifest.value.doc.documentId,
+        revision: repaired.value.doc.revision,
+        name: repaired.value.manifest.name
+      })
     })
   }
 
@@ -586,15 +657,22 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     const c = closed(body, ['wikiId'], ['wikiId'], ctx)
     if (!c.ok) return c
     if (typeof body.wikiId !== 'string' || body.wikiId.length === 0) return refuse('InvalidArgument', ctx, { field: 'wikiId' })
-    const m = await manifestForWiki(body.wikiId, ctx)
-    if (!m.ok) return m
-    return ok(m.value.manifest.files.map((f) => ({
-      path: f.path,
-      documentId: f.documentId,
-      language: f.language,
-      contentHash: f.contentHash,
-      revision: f.revision
-    })))
+    const wikiId = body.wikiId
+    const initial = await manifestForWiki(wikiId, ctx)
+    if (!initial.ok) return initial
+    return await locks.with(initial.value.manifest.projectId, async () => {
+      const m = await manifestForWiki(wikiId, ctx)
+      if (!m.ok) return m
+      const repaired = await repairManifestUnlocked(wikiId, ctx)
+      if (!repaired.ok) return repaired
+      return ok(repaired.value.manifest.files.map((f) => ({
+        path: f.path,
+        documentId: f.documentId,
+        language: f.language,
+        contentHash: f.contentHash,
+        revision: f.revision
+      })))
+    })
   }
 
   async function readSourceView(documentId: string, ctx: CorrelationContext): Promise<Outcome<{ documentId: string; wikiId: string; revision: number; title: string; tags: string[]; graph: SourceFileGraph; contentHash: string }>> {

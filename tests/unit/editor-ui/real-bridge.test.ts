@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createCodeGraphPort } from '../../../src/code-graph/ports.js'
+import { decodeGnosisGraph, encodeGnosisGraph } from '../../../src/code-graph/gnosis-codec.js'
+import { fromEngineGraph, toEngineGraph } from '../../../src/gnosis/engine.js'
 import { createHttpBridgeClient, GnosisCodeStore } from '../../../src/gnosis/client.js'
 import { EmeraldEditorModule } from '../../../src/modules/emerald-editor/main.js'
 import { makeTestBridge } from '../gnosis-store/bridge-fixture.js'
@@ -94,6 +96,37 @@ describe('editor-ui against real Gnosis bridge/store', () => {
         expect(listed.value.filter((f) => f.path === 'src/real.ts').length).toBe(1)
         expect(listed.value.find((f) => f.path === 'src/real.ts')?.revision).toBe(1)
       }
+      // Simulate a manifest that missed a committed source document (pending-repair legacy):
+      // listFiles deterministically repairs exactly one manifest row per path.
+      const currentManifest = await t.engine.getDocument(opened.value.manifestDocumentId)
+      if (!currentManifest.ok || !currentManifest.value.graph) throw new Error('manifest missing')
+      const decodedManifest = decodeGnosisGraph({ documentId: currentManifest.value.documentId, graph: fromEngineGraph(currentManifest.value.documentId, currentManifest.value.graph), correlationId: CORR })
+      if (!decodedManifest.ok || decodedManifest.value.root.value.kind !== 'project') throw new Error('manifest decode failed')
+      const emptiedGraph = {
+        ...decodedManifest.value,
+        root: { id: 'f:root' as const, value: { ...decodedManifest.value.root.value, files: [] } }
+      }
+      const emptiedEnc = encodeGnosisGraph({ graph: emptiedGraph, documentId: currentManifest.value.documentId, correlationId: CORR })
+      if (!emptiedEnc.ok) throw new Error('manifest encode failed')
+      const emptiedUpdate = await t.engine.updateDocument({
+        documentId: currentManifest.value.documentId,
+        baseRevision: currentManifest.value.revision,
+        graph: toEngineGraph(emptiedEnc.value),
+        title: currentManifest.value.title,
+        tags: [...currentManifest.value.tags],
+        caller: 'test',
+        authorship: 'Operator'
+      })
+      if (!emptiedUpdate.ok) throw new Error('manifest empty failed')
+      const repairedList = await store.listFiles({ wikiId: opened.value.wikiId, correlationId: CORR })
+      expect(repairedList.ok).toBe(true)
+      if (repairedList.ok) {
+        expect(repairedList.value.filter((f) => f.path === 'src/real.ts').length).toBe(1)
+        expect(repairedList.value.find((f) => f.path === 'src/real.ts')?.revision).toBe(1)
+      }
+      const repairedProject = await store.getProject({ projectId, correlationId: CORR })
+      expect(repairedProject.ok).toBe(true)
+      if (repairedProject.ok) expect(repairedProject.value.revision).toBeGreaterThan(currentManifest.value.revision + 1)
       // Save committed source with descriptive tags only (bridge rejects reserved prefixes).
       const saveCtx = {
         ...humanCtx,
