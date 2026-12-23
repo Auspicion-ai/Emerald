@@ -1,0 +1,113 @@
+{
+  "schema": "emerald-canonical-faults/1",
+  "faults": [
+    {
+      "id": "clock.now",
+      "owner": "shared-contracts",
+      "surface": "ClockPort.now",
+      "use": "deterministic timestamps and preview expiry"
+    },
+    {
+      "id": "id.mint",
+      "owner": "shared-contracts",
+      "surface": "IdPort.mint",
+      "use": "deterministic document/correlation ids in tests"
+    },
+    {
+      "id": "gnosis.request",
+      "owner": "gnosis-store",
+      "surface": "CodeStorePort transport",
+      "use": "inject HTTP refusal, timeout, or malformed envelope"
+    },
+    {
+      "id": "gnosis.status",
+      "owner": "gnosis-store",
+      "surface": "CodeStorePort health",
+      "use": "inject unavailable, starting, ready, degraded"
+    },
+    {
+      "id": "gnosis.conflict",
+      "owner": "gnosis-store",
+      "surface": "CodeStorePort commit",
+      "use": "inject stale base revision conflict with no mutation"
+    },
+    {
+      "id": "parser.tokenize",
+      "owner": "code-graph",
+      "surface": "CodeGraphPort.parseFile",
+      "use": "inject malformed token stream"
+    },
+    {
+      "id": "parser.timeout",
+      "owner": "code-graph",
+      "surface": "CodeGraphPort.parseFile",
+      "use": "abort parse at the canonical budget"
+    },
+    {
+      "id": "graph.validate",
+      "owner": "code-graph",
+      "surface": "CodeGraphPort.validateGraph",
+      "use": "return a named graph violation"
+    },
+    {
+      "id": "export.compile",
+      "owner": "code-graph",
+      "surface": "CodeGraphPort.compileExport",
+      "use": "inject deterministic compiler failure or byte drift"
+    },
+    {
+      "id": "embedding.embed",
+      "owner": "ai-tooling",
+      "surface": "EmbeddingPort.embed",
+      "use": "inject unavailable provider or malformed vector"
+    },
+    {
+      "id": "attribution.score",
+      "owner": "ai-tooling",
+      "surface": "AttributionPort.proposeAttributions",
+      "use": "inject untrusted score or missing citation"
+    },
+    {
+      "id": "testRunner.run",
+      "owner": "test-instrumentation",
+      "surface": "TestRunnerPort.runTests",
+      "use": "inject nonzero exit, timeout, or crash"
+    },
+    {
+      "id": "testInstrumentation.collect",
+      "owner": "test-instrumentation",
+      "surface": "TestRunnerPort.collectLineTrace",
+      "use": "inject malformed, negative, or truncated coverage"
+    },
+    {
+      "id": "ui.render",
+      "owner": "editor-ui",
+      "surface": "render pipeline",
+      "use": "inject refused render intent and retain prior paint"
+    },
+    {
+      "id": "auth.principal",
+      "owner": "mcp-contract",
+      "surface": "ToolCatalogPort.invoke",
+      "use": "inject guest/user/admin/agent principals"
+    },
+    {
+      "id": "mcp.toolCall",
+      "owner": "mcp-contract",
+      "surface": "ToolCatalogPort.invoke",
+      "use": "inject malformed or unauthorized tool calls"
+    },
+    {
+      "id": "store.write",
+      "owner": "gnosis-store",
+      "surface": "CodeStorePort commit",
+      "use": "inject persistence unavailable before/after commit"
+    },
+    {
+      "id": "review.expire",
+      "owner": "editor-ui",
+      "surface": "review queue pending expiry",
+      "use": "inject review expiry/stale transition"
+    }
+  ]
+}

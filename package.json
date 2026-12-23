@@ -1,0 +1,26 @@
+{
+  "name": "emerald",
+  "version": "0.1.0",
+  "description": "Emerald — the Auspicion coding app/harness on Provident-Electron/Node + Gnosis",
+  "license": "AGPL-3.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "docs:generate": "node strata/tools/docs-generate.mjs",
+    "docs:lint": "node strata/tools/docs-lint.mjs --freeze"
+  },
+  "dependencies": {
+    "provident-electron": "^0.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.6",
+    "tsx": "^4.23.16",
+    "typescript": "^5.5.0",
+    "vitest": "^5.0.1"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

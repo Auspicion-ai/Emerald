@@ -1,0 +1,214 @@
+{
+  "schema": "emerald-canonical-layout/1",
+  "foundationPanes": [
+    "menus",
+    "workspace",
+    "tiles"
+  ],
+  "panes": [
+    {
+      "id": "pane-emerald-explorer",
+      "zone": "left",
+      "title": "Explorer",
+      "bodyId": "emerald-explorer-tree"
+    },
+    {
+      "id": "pane-emerald-symbols",
+      "zone": "left",
+      "title": "Symbols",
+      "bodyId": "emerald-symbol-list"
+    },
+    {
+      "id": "pane-emerald-refactor",
+      "zone": "right",
+      "title": "Refactor",
+      "bodyId": "emerald-refactor-preview"
+    },
+    {
+      "id": "pane-emerald-attribution",
+      "zone": "right",
+      "title": "Attribution",
+      "bodyId": "emerald-attribution-list"
+    },
+    {
+      "id": "pane-emerald-tests",
+      "zone": "bottom",
+      "title": "Tests",
+      "bodyId": "emerald-test-metrics"
+    },
+    {
+      "id": "pane-emerald-problems",
+      "zone": "bottom",
+      "title": "Problems",
+      "bodyId": "emerald-problem-list"
+    },
+    {
+      "id": "pane-emerald-review",
+      "zone": "right",
+      "title": "Review",
+      "bodyId": "emerald-review-list"
+    }
+  ],
+  "stageTemplates": [
+    {
+      "key": "editor",
+      "label": "Editor",
+      "target": "stage-emerald-editor",
+      "stageAction": "author-editor"
+    },
+    {
+      "key": "diff",
+      "label": "Refactor Diff",
+      "target": "stage-emerald-diff",
+      "stageAction": "author-diff"
+    },
+    {
+      "key": "search",
+      "label": "Search",
+      "target": "stage-emerald-search",
+      "stageAction": "author-search"
+    }
+  ],
+  "nodes": [
+    "emerald-shell-root",
+    "emerald-explorer-tree",
+    "emerald-explorer-row-<path>",
+    "emerald-symbol-list",
+    "emerald-symbol-row-<symbol>",
+    "emerald-editor-breadcrumbs",
+    "emerald-editor-tabs",
+    "emerald-editor-lines",
+    "emerald-editor-gutter-<line>",
+    "emerald-editor-line-<line>",
+    "emerald-editor-token-<line>-<span>",
+    "emerald-editor-caret",
+    "emerald-editor-status",
+    "emerald-editor-unsaved-badge",
+    "emerald-refactor-preview",
+    "emerald-refactor-apply",
+    "emerald-refactor-cancel",
+    "emerald-attribution-list",
+    "emerald-attribution-propose",
+    "emerald-test-metrics",
+    "emerald-test-run-button",
+    "emerald-test-row-<testId>",
+    "emerald-problem-list",
+    "emerald-save-receipt",
+    "emerald-command-palette",
+    "emerald-review-list",
+    "emerald-review-row-<reviewId>",
+    "emerald-review-origin-<reviewId>",
+    "emerald-review-target-<reviewId>",
+    "emerald-review-highlight-<line>",
+    "emerald-review-comment-<reviewId>",
+    "emerald-review-approve-<reviewId>",
+    "emerald-review-reject-<reviewId>",
+    "emerald-review-revise-<reviewId>",
+    "emerald-review-filter-agent",
+    "emerald-review-filter-tool",
+    "emerald-review-filter-subdir",
+    "emerald-review-filter-origin",
+    "emerald-review-filter-status",
+    "emerald-review-filter-search",
+    "emerald-review-filter-count",
+    "emerald-review-bulk-comment",
+    "emerald-review-bulk-approve",
+    "emerald-review-bulk-reject",
+    "emerald-review-bulk-revise",
+    "emerald-review-empty",
+    "emerald-review-filter-target",
+    "emerald-review-filter-time",
+    "emerald-review-filter-chips",
+    "emerald-review-filter-chip-agent",
+    "emerald-review-filter-chip-tool",
+    "emerald-review-filter-chip-subdir",
+    "emerald-review-filter-chip-origin",
+    "emerald-review-filter-chip-target",
+    "emerald-review-filter-chip-status",
+    "emerald-review-filter-chip-time"
+  ],
+  "uiActions": [
+    {
+      "action": "open-project",
+      "tool": "emerald.project.open"
+    },
+    {
+      "action": "list-projects",
+      "tool": "emerald.project.list"
+    },
+    {
+      "action": "open-file",
+      "tool": "emerald.file.read_source"
+    },
+    {
+      "action": "import-file",
+      "tool": "emerald.file.import"
+    },
+    {
+      "action": "save-file",
+      "tool": "emerald.file.save"
+    },
+    {
+      "action": "export-file",
+      "tool": "emerald.file.export"
+    },
+    {
+      "action": "find-symbol",
+      "tool": "emerald.symbol.find"
+    },
+    {
+      "action": "preview-refactor",
+      "tool": "emerald.refactor.preview"
+    },
+    {
+      "action": "apply-refactor",
+      "tool": "emerald.refactor.apply"
+    },
+    {
+      "action": "semantic-search",
+      "tool": "emerald.search.semantic"
+    },
+    {
+      "action": "query-attribution",
+      "tool": "emerald.attribution.query"
+    },
+    {
+      "action": "propose-attribution",
+      "tool": "emerald.attribution.propose"
+    },
+    {
+      "action": "compile-fact",
+      "tool": "emerald.fact.compile"
+    },
+    {
+      "action": "run-tests",
+      "tool": "emerald.tests.run"
+    },
+    {
+      "action": "show-test-metrics",
+      "tool": "emerald.tests.latest"
+    },
+    {
+      "action": "review-approve",
+      "tool": "emerald.review.approve"
+    },
+    {
+      "action": "review-reject",
+      "tool": "emerald.review.reject"
+    },
+    {
+      "action": "review-revise",
+      "tool": "emerald.review.revise"
+    },
+    {
+      "action": "review-bulk",
+      "tool": "emerald.review.bulk"
+    }
+  ],
+  "forbiddenDomAuthorities": [
+    "direct filesystem save from renderer",
+    "editor innerHTML or textarea as authority",
+    "hand-written line rows outside the authored provident graph",
+    "unscoped document.getElementById in module code"
+  ]
+}

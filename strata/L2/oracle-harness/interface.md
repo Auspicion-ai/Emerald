@@ -1,0 +1,343 @@
+# Oracle Harness — Interface
+
+- **Subdivision:** `oracle-harness` · **Prefix:** `OH` · **Status:** DRAFT.
+- **Kind:** test/packaging library (not UI, not a runtime foundation module). **Ruled decisions affecting fixtures/export/test-run/review/Playwright evidence:** `Ruled decision D-04` (per-file Gnosis documents/ontology fixtures), `Ruled decision D-07` (Gnosis rejected export request interim export oracle), `Ruled decision D-09` (AI permission tiers), `Ruled decision D-10` (distinct `emerald-tests` Option A/test-run fixtures), `Ruled decision D-12` (TS/JS first + language adapter fixtures), `Ruled decision D-17` (FR-FOUNDATION-01 bridge auth fail-closed fixtures), `Ruled decision D-18` (transport context vs business tool arguments), `Ruled decision D-19` (Review Required staging/actions/queue fixtures), `Ruled decision D-20` (review actions human window session only), `Ruled decision D-21` (trusted `InvocationHandle` + per-call signed principal claims, canonical `mapAuthorship`), `Ruled decision D-22` (authenticated host→bridge control channel for key distribution/rotation/revocation), `Ruled decision D-23` (review staging over correlated event bus `emerald.review.stageRequest`/`emerald.review.stageReply`; no review provider port), `Ruled decision D-24` (`editor-ui` review handler sole approver via `gnosis-store.approveStagedBatch`; no refactor committer), and the L1 Playwright session plan (`strata/L1/playwright-session-tests.md`, PWS-01..PWS-15).
+- **Purpose:** deterministic test fixtures, oracle comparators, E2E battery driver helpers, preflight and live Electron leg harness, Playwright session harness (real Electron UI + parallel MCP client), review staging/action/queue fixtures and assertions, canonical JSON and fixture hashing, export byte-identity oracle, graph golden comparator, fake providers/store/clock/id/fault injectors, redaction and structured-log assertions, parity recorder, and release-gate runner for Emerald.
+
+## 1. Provides
+
+- Deterministic fixture project and fixture corpus loader under `tests/fixtures/emerald/**` (planned), including manifest SHA-256 integrity, golden graphs/exports, malformed graph/source, hostile paths, oversized/deep inputs, store-fake responses, auth/principal matrix, concurrency/stale-revision scenarios, prompt-injection fixtures, test-trace tampering fixtures, and fake redaction markers.
+- Ruling fixtures: per-file Gnosis document and ontology fixtures (D-04), interim/Gnosis rejected export request export oracle fixtures (D-07), AI permission tier matrix fixtures (D-09), Option A `test-run` golden/tamper fixtures (D-10), TS/JS default and language-adapter fixtures (D-12), fail-closed bridge-auth fixtures including D-21 invocation handles/signed claims and D-22 control-channel key/revocation events (D-17/D-21/D-22), closed-argument transport-context fixtures (D-18), Review Required event-bus staging/action/queue/provenance/authority fixtures (D-19/D-20/D-23/D-24), and Playwright session fixtures (fresh profile/store, window admin session, MCP token, PWS-01..PWS-15 data, canonical filter/chip selectors).
+- Oracle comparators: `compareCanonicalGraph` (exact canonical graph equality after canonical JSON serialization) and `compareExportBytes` (byte-identical UTF-8 plus SHA-256 and line count; no normalization of line endings, whitespace, BOM, or encoding). The export oracle validates both the interim `CodeGraphPort.compileExport` output and, when available, the future Gnosis compile export response; the Emerald compiler remains the oracle/verifier and no second export authority is introduced.
+- Structured assertions: `assertRefusal`, `assertStructuredLog`, `assertRedaction`, `assertReviewAction`, `assertReviewQueue` using canonical refusal names, canonical log schema, canonical review events, and fixture fake markers.
+- Deterministic seams and test doubles: `withClock`, `withIdSequence`, `withFault`, `makeFakeCodeStore`, `makeFakeProviders`, `makeFakeToolCatalog`.
+- Harness drivers: `makeFixtureProject`, `loadFixtureCorpus`, `runBattery`, `preflightLiveLeg`, `runLiveElectronLeg`, `preflightPlaywrightSession`, `runPlaywrightSession`, `resolveCanonicalSelector`, `recordParity`, `collectReleaseGate`.
+- Planned CLI adapters under `scripts/verify-*.mjs` that only invoke the harness library and report evidence; they do not author production semantics. Playwright config/specs live under `tests/e2e/playwright/**` with `@playwright/test` as a devDependency only; `npm run e2e:playwright` / `npm run e2e:playwright:headed` are thin entry points over the harness.
+- Planned module map inside the owned paths:
+
+```text
+tests/harness/
+  comparators.ts        compareCanonicalGraph, compareExportBytes
+  assertions.ts         assertRefusal, assertStructuredLog, assertRedaction
+  review.ts             assertReviewAction, assertReviewQueue, pending/action/filter fixtures
+  seams.ts              withClock, withIdSequence, withFault
+  fakes.ts              makeFakeCodeStore, makeFakeProviders, makeFakeToolCatalog
+  fixtures.ts           makeFixtureProject, loadFixtureCorpus, fixture hashing
+  battery.ts            runBattery, preflightLiveLeg, runLiveElectronLeg
+  playwright.ts         preflightPlaywrightSession, runPlaywrightSession, resolveCanonicalSelector
+  parity.ts             recordParity
+  release-gate.ts       collectReleaseGate
+tests/e2e/playwright/
+  playwright.config.ts  @playwright/test devDependency config; trace on failure, no video
+  harness/launch.ts     fresh temp profile/store _electron.launch + readiness + cleanup
+  harness/selectors.ts  canonical layout.json selector resolution and validation
+  harness/mcp-client.ts parallel real MCP client (operator/agent token) in same session
+  harness/trace.ts      failure-artifact redaction (secrets/cookies/host paths)
+  sessions/pws-01.spec.ts ... pws-15.spec.ts  PWS-01..PWS-15 session anchors
+tests/fixtures/emerald/
+  manifest.json         fixture schema + per-file SHA-256 manifest
+  projects/minimal-ts/  two TS/JS source files + one test file, project manifest,
+                        per-file source-file docs, golden graphs/exports
+  golden/graphs/        canonical graph golden fixtures
+  golden/exports/       golden UTF-8 export bytes, SHA-256, line count, and
+                        future Gnosis compile export response goldens
+  golden/ontology/      D-04 ontology declarations/instances and per-file doc goldens
+  golden/gnosis/        encoded Gnosis wire goldens (Content nodes, sentinels, edges)
+  golden/test-runs/     emerald-test-run/1 derived document goldens (D-10)
+  corpus/               malformed graphs/source, hostile paths, oversize/deep,
+                        prompt-injection, trace-tamper, ontology-refusal,
+                        language-adapters, export-route, context-smuggling
+                        descriptors and payloads
+  review-required/      pending reviews (LLM/MCP origins + explicit human control,
+                        existing/absent prior), D-23 stageRequest/stageReply bus
+                        fixtures, action expectations (approve/reject/revise/stale/
+                        expire tombstone), D-24 sole-approver/approveStagedBatch
+                        fixtures, queue filter/bulk snapshot scenarios, D-20
+                        authority matrix, canonical filter/chip node fixtures,
+                        comment redaction/intact-feedback fixtures
+  playwright/           PWS-01..PWS-15 session fixtures, fresh profile/store specs,
+                        canonical selector table (incl. filter target/time/chips),
+                        fake marker/trace-redaction specs
+  store-fakes/          deterministic 409/401/422/503, race, D-17/D-21/D-22
+                        bridge-auth/invocation-handle/control-channel scenarios
+  ai-tiers.json         tiers x canonical tool minAiTier + per-tool reviewGated expectations (AiTierDenied)
+  auth-matrix.json      principals x canonical tools/groups + per-tool reviewGated expectations
+  stale-revision-scenarios.json
+  redaction-markers.json  fake markers only (no real secrets)
+  clock-id/sequences.json
+scripts/verify-oracle.mjs
+scripts/verify-battery.mjs
+scripts/verify-live-electron.mjs
+scripts/verify-playwright.mjs
+scripts/verify-release-gate.mjs
+```
+
+## 2. Consumes
+
+- `shared-contracts` public surface only: `Outcome<T>`, `Refusal`, `CorrelationContext`, canonical refusal/limit/fault/attack-vector/tool/layout loaders, canonical review types/validators (`ChangeOrigin`, `ReviewHighlightRange`, `PendingReviewTarget`, `ReviewStageResult`, `PendingReviewStatus`, `ReviewFilter`, `ReviewBulkSnapshot`, `ReviewComment`, `ReviewAgentFeedback`), `LogRecord`/`LogSink`, redaction/log helpers, canonical JSON validators, `ClockPort`, `IdPort`, and the declared provider port interfaces (`CodeStorePort`, `CodeGraphPort`, `ProjectFsPort`, `EmbeddingPort`, `AttributionPort`, `TestRunnerPort`, `ToolCatalogPort`). No review provider port exists (D-23); staging/approval assertions observe the canonical event bus and canonical review tools/events only (`emerald.review.stageRequest`/`emerald.review.stageReply` and `emerald.review.approved|rejected|revise|comment`), never sibling internals or `editor-ui`/`refactor-cascade` state.
+- `mcp-contract` public `ToolCatalogPort` for catalog validation and principal/tool-group matrix scenarios.
+- `strata/canonical/*.json` as read-only single source for canonical names, limits, faults, tools, and attack vectors/batteries.
+- Foundation `provident-electron` host and local Gnosis bridge/service declared in canonical contracts only as black-box process/service endpoints during the live Electron and Playwright legs; the harness launches the installed runtime entry (`runtime/main/main.mjs` or built `dist/main/main.mjs`) without modifying foundation source. `@playwright/test` is a devDependency only, never a runtime dependency.
+- Local loopback `gnosis` service endpoint `http://127.0.0.1:3789` (canonical), a parallel real MCP stdio/HTTP client to the same app process, and local temp test roots only. No other network access.
+
+## 3. Public surface (contract types and operations)
+
+```ts
+export type HarnessLayer = 'unit' | 'integration' | 'envelope' | 'oracle' | 'docs' | 'live-electron' | 'playwright'
+export type HarnessStatus = 'pass' | 'fail' | 'park' | 'missing'
+export type ParityClass = 'P0' | 'P1' | 'P2' | 'P3'
+// Shared-contracts canonical types are referenced, not re-declared: ChangeOrigin ('llm'|'mcp'|'human'),
+// ReviewHighlightRange { startLine, endLine }, PendingReviewTarget, ReviewStageResult, PendingReviewStatus,
+// ReviewFilter (origin: ChangeOrigin; optional timeRange.from/to), ReviewBulkSnapshot, ReviewComment, ReviewAgentFeedback.
+export type ReviewOrigin = ChangeOrigin
+export type ReviewAction = 'approve' | 'revise' | 'reject'
+export type ReviewBulkAction = 'approve-all' | 'reject-all' | 'revise-all'
+export type ReviewStatus = PendingReviewStatus
+export type ReviewFilterChipNode =
+  | 'emerald-review-filter-chip-agent' | 'emerald-review-filter-chip-tool'
+  | 'emerald-review-filter-chip-subdir' | 'emerald-review-filter-chip-origin'
+  | 'emerald-review-filter-chip-target' | 'emerald-review-filter-chip-status'
+  | 'emerald-review-filter-chip-time'
+export type CanonicalReviewEvent =
+  | 'emerald.review.staged' | 'emerald.review.approved' | 'emerald.review.rejected'
+  | 'emerald.review.revise' | 'emerald.review.comment'
+  | 'emerald.review.stageRequest' | 'emerald.review.stageReply'
+export type CanonicalReviewStageTransportEvent =
+  | 'emerald.review.stageRequest' | 'emerald.review.stageReply'
+export type PlaywrightSessionId =
+  | 'PWS-01' | 'PWS-02' | 'PWS-03' | 'PWS-04' | 'PWS-05' | 'PWS-06' | 'PWS-07' | 'PWS-08'
+  | 'PWS-09' | 'PWS-10' | 'PWS-11' | 'PWS-12' | 'PWS-13' | 'PWS-14' | 'PWS-15'
+
+export interface HarnessContext {
+  correlationId: string          // canonical id regex, <= MAX_CORRELATION_ID_CHARS
+  requestId?: string             // canonical id regex when present
+}
+
+export interface AssertionCheck { check: string; passed: boolean; field?: string; expected: string; actual: string }
+export interface AssertionResult { passed: boolean; checks: AssertionCheck[] }
+
+export interface GraphCompareResult {
+  equal: boolean
+  expectedSha256: string
+  actualSha256: string
+  nodeCount: number
+  edgeCount: number
+  firstDifference?: { path: string; expected: string; actual: string }
+}
+
+export interface ExportCompareResult {
+  equal: boolean
+  expectedSha256: string
+  actualSha256: string
+  byteLength: number
+  firstDifferenceOffset?: number
+}
+
+export interface RefusalExpectation {
+  name: CanonicalRefusalName
+  subject?: string
+  field?: string
+  correlationId?: string
+  mutationCheck?: { beforeHash: string; afterHash: string }
+}
+
+export interface LogExpectation {
+  subsystem: string
+  event: string
+  operation: string
+  refusal?: CanonicalRefusalName
+  level?: 'debug' | 'info' | 'warn' | 'error'
+  correlationId?: string
+  requestId?: string
+  subject?: string
+  field?: string
+  forbidKeys?: string[]
+  forbidMarkers?: string[]
+  single?: boolean
+}
+
+export interface ReviewStageTransportExpectation { // D-23 closed/correlated bus envelope over canonical PendingReview fields; no provider port
+  requestEvent: 'emerald.review.stageRequest'
+  replyEvent: 'emerald.review.stageReply'
+  correlationId: string
+  request: {
+    projectId: string; origin: ChangeOrigin; tool: string
+    actingAgent: { principalId: string; transport: string; tool: string; correlationId: string }
+    target: PendingReviewTarget[]; candidateChange: unknown
+    createdAt: string; expiresAt: string
+  }
+  reply:
+    | { correlationId: string; ok: true; result: ReviewStageResult } // {status:'review-required', reviewId, highlights: ReviewHighlightRange[], targets}
+    | { correlationId: string; ok: false; refusal: CanonicalRefusalName; subject?: string; field?: string }
+}
+
+export interface ReviewActionExpectation {
+  action: 'stage' | ReviewAction
+  origin: ChangeOrigin            // shared canonical incl. 'human' explicit-routing control
+  tool: string                    // canonical tool name; gated tool for stage
+  priorState: 'existing' | 'absent'
+  comment?: string                // bounded by MAX_REVIEW_COMMENT_CHARS; empty/absent = silent
+  caller: { transport: 'window' | 'mcp' | 'ui'; kind?: 'human' | 'agent'; roles: readonly ('admin' | 'guest' | 'user')[] } // foundation role set subset admin|user|guest; agent roles empty; precedence admin>user>guest; operator is not a signed foundation role
+  expect: {
+    result: 'review-required' | 'approved' | 'rejected' | 'revise-requested' | 'stale'
+    stageResult?: ReviewStageResult // canonical shared outcome {status, reviewId, highlights: ReviewHighlightRange[], targets}
+    stageTransport?: ReviewStageTransportExpectation // correlated stageRequest/stageReply; no ReviewStorePort
+    authorityBeforeHash: string
+    authorityAfterHash: string
+    pendingStatus: PendingReviewStatus | 'removed'
+    highlights: ReviewHighlightRange[] // canonical shared range shape; [] after approve/reject/revise/stale/expiry
+    events: CanonicalReviewEvent[]
+    agentPing: boolean
+    agentFeedback: 'none' | { comment: string; intact: true; retryRequested: boolean } // shared ReviewAgentFeedback shape
+    commentEventRedacted?: boolean
+    mutationCalls?: {
+      createSourceDocument?: number; createFact?: number; commitBatch?: number; deleteDocument?: number
+      approveNewSourceDocument?: number; approveStagedBatch?: number; approvePendingFact?: number
+      refactorCommitHandlerRegistered?: number
+    }
+    approver?: 'editor-ui'      // D-24 sole approver; staged refactor approval goes editor-ui -> gnosis-store.approveStagedBatch
+    staleTombstone?: { status: 'stale'; candidateCleared: true; retainedUntil: 'pruning/withdraw'; lateActionRefusal: 'ConflictError' }
+  }
+  expectRefusal?: CanonicalRefusalName
+}
+
+export interface ReviewQueueExpectation {
+  filter: ReviewFilter           // shared canonical filter: origin ChangeOrigin, timeRange.from/to optional
+  listSnapshot: string[]          // all pending reviewIds before filtering (pending filter excludes stale)
+  expectedMatchIds: string[]
+  expectedMatchCount: number
+  expectedFilterChips: ReviewFilterChipNode[] // canonical layout chip node ids
+  expectEmptyState?: boolean
+  bulk?: {
+    action: ReviewBulkAction
+    filter: ReviewFilter
+    reviewIdSnapshot: string[]
+    expectedCount: number
+    comment?: string
+    orderingKey: 'projectId asc, reviewId asc' // D-24/canonical bulkScope.orderingKey
+    projectGroups: Array<{ projectId: string; reviewIds: string[] }> // sorted projectId asc; reviewIds asc within group
+    expect: {
+      outcome: 'committed' | 'ConflictError' | 'no-action-disabled'
+      committedGroups?: string[]
+      failedGroup?: string
+      listedReviewIds?: string[]
+      hiddenReviewIdsUntouched?: string[]
+      feedback?: Array<{ reviewId: string; action: ReviewAction; comment: string; intact: true; retryRequested: boolean }>
+      commentEventCount?: number
+      logRedacted?: boolean
+      approvalCommitterPath?: 'editor-ui -> gnosis-store.approveStagedBatch' | 'gnosis-store.approveNewSourceDocument' | 'gnosis-store.approvePendingFact' | 'gnosis-store.commitFile'
+    }
+  }
+}
+
+export interface FixedClockSpec { at: string; tickMs?: number }
+export interface IdSequenceSpec { document: string[]; correlation: string[]; request: string[]; preview: string[]; review: string[] }
+export interface FaultInjection { fault: CanonicalFaultId; refusal: CanonicalRefusalName; once?: boolean; subject?: string; field?: string }
+export type FaultPredicate = (fault: CanonicalFaultId, detail?: { correlationId: string }) => Outcome<never> | null
+
+export function compareCanonicalGraph(actual: unknown, expected: unknown, ctx: HarnessContext): Outcome<GraphCompareResult>
+export function compareExportBytes(actual: unknown, expected: unknown, ctx: HarnessContext): Outcome<ExportCompareResult>
+export function assertRefusal(candidate: unknown, expectation: unknown, ctx: HarnessContext): Outcome<AssertionResult>
+export function assertStructuredLog(source: unknown, expectation: unknown, ctx: HarnessContext): Outcome<AssertionResult>
+export function assertRedaction(target: unknown, markers: unknown, ctx: HarnessContext): Outcome<AssertionResult>
+export function assertReviewAction(input: unknown, expectation: unknown, ctx: HarnessContext): Outcome<AssertionResult>
+export function assertReviewQueue(input: unknown, expectation: unknown, ctx: HarnessContext): Outcome<AssertionResult>
+
+export function withClock<T>(spec: unknown, fn: (clock: ClockPort) => Promise<Outcome<T>> | Outcome<T>, ctx: HarnessContext): Promise<Outcome<T>>
+export function withIdSequence<T>(spec: unknown, fn: (ids: IdPort) => Promise<Outcome<T>> | Outcome<T>, ctx: HarnessContext): Promise<Outcome<T>>
+export function withFault<T>(injection: unknown, fn: (fault: FaultPredicate) => Promise<Outcome<T>> | Outcome<T>, ctx: HarnessContext): Promise<Outcome<T>>
+
+export function makeFixtureProject(spec: unknown, ctx: HarnessContext): Promise<Outcome<FixtureProject>>
+export function loadFixtureCorpus<T>(kind: unknown, root: unknown, ctx: HarnessContext): Promise<Outcome<FixtureCorpus<T>>>
+export function makeFakeCodeStore(seed: unknown, ctx: HarnessContext): Outcome<FakeCodeStore>
+export function makeFakeProviders(seed: unknown, ctx: HarnessContext): Outcome<FakeProviders>
+export function makeFakeToolCatalog(seed: unknown, ctx: HarnessContext): Outcome<FakeToolCatalog>
+
+export interface PlaywrightPreflight {
+  usable: boolean; display: string | null; displayMode: 'x11' | 'wayland' | 'xvfb' | null
+  xvfbAvailable: boolean; profileFresh: boolean; engineStoreFresh: boolean
+  loopbackOnly: boolean; electronAvailable: boolean; bridgeAuthReady: boolean
+  park?: ParkRecord
+}
+export interface PlaywrightSessionReport {
+  layer: 'playwright'; sessionId: PlaywrightSessionId; status: HarnessStatus
+  preflight: PlaywrightPreflight; parity: ParityRecord[]; checks: AssertionCheck[]
+  parks: ParkRecord[]; correlationId: string; displayMode: 'x11' | 'wayland' | 'xvfb' | null
+  electronVersion: string; playwrightVersion: string; foundationVersion: string; gnosisVersion: string
+  artifactPaths: string[]          // failure-only, post-redaction; temp path components hashed
+}
+export interface CanonicalSelector { nodeTemplate: string; selector: string; substitutions: Record<string, string> }
+
+export function runBattery(input: unknown, env: unknown, ctx: HarnessContext): Promise<Outcome<BatteryReport>>
+export function preflightLiveLeg(input: unknown, ctx: HarnessContext): Promise<Outcome<LiveLegPreflight>>
+export function runLiveElectronLeg(input: unknown, ctx: HarnessContext): Promise<Outcome<LiveLegReport>>
+export function preflightPlaywrightSession(input: unknown, ctx: HarnessContext): Promise<Outcome<PlaywrightPreflight>>
+export function runPlaywrightSession(input: unknown, env: unknown, ctx: HarnessContext): Promise<Outcome<PlaywrightSessionReport>>
+export function resolveCanonicalSelector(input: unknown, ctx: HarnessContext): Outcome<CanonicalSelector>
+export function recordParity(input: unknown, ctx: HarnessContext): Outcome<ParityRecord>
+export function collectReleaseGate(input: unknown, ctx: HarnessContext): Outcome<ReleaseGateReport>
+```
+
+All public operations return `Outcome<T>` (or `Promise<Outcome<T>>`) and never throw across the boundary. Assertion/comparator mismatches are represented as `ok:true` with `equal:false` or `passed:false`; malformed harness inputs and corpus/integrity violations return `ok:false` with a canonical `Refusal`. Test doubles and report types (`FixtureProject`, `FakeCodeStore`, `FakeProviders`, `FakeToolCatalog`, `BatteryReport`, `LiveLegPreflight`, `LiveLegReport`, `PlaywrightPreflight`, `PlaywrightSessionReport`, `CanonicalSelector`, `ReviewActionExpectation`, `ReviewQueueExpectation`, `ParityRecord`, `ReleaseGateReport`) are defined in `L3/design.md` and remain test evidence only. Review assertions are evidence about the owner's review behavior/fixtures, not a second review authority; Playwright sessions are evidence about the assembled Electron app, not production code.
+
+## 4. Fixtures and fake test data
+
+- `tests/fixtures/emerald/**` is test data, not production authority. The manifest declares a harness-local fixture schema and SHA-256 per file; unsupported schema or digest drift is refused (`SchemaMismatch`), never silently accepted.
+- Fixture project `minimal-ts`: two TypeScript/JavaScript source files and one test file with fixed IDs, fixed clock `2026-01-01T00:00:00.000Z`, fixed ID sequences, golden canonical graphs, and golden exports. Per D-04 the fixture is partitioned as one project-manifest document, one Gnosis document per source file containing `emerald-code-graph/1`, and auxiliary derived-document fixtures; file `DocumentId`s are fixed opaque values minted by Gnosis and stored in the manifest (never path-derived). Each source-file document has one built-in `Content` file-root node; node IDs remain stable local identities (`f:root`, `b:<local-id>`, `l:<local-id>`, `d:<local-id>`, `i:<local-id>`, `sym:<local-id>`) with positions in structured node values. Custom ontology node types `Block`, `Line`, `Declaration`, `Invocation` (capital-first alphanumeric, no underscores/hyphens) are declared via `POST /ontology/types` -> properties -> constraints -> instances and are annotations only, never written into graph `Node.kind`/`Edge.kind`; lowercase or reserved-name attempts are expected `ValidationError` with zero declaration. Unresolved/external invocations retain `resolution:'unresolved'|'external'` with `target:null` and no fake Link edge; project reference validation returns `UnresolvedReference`.
+- Export fixtures feed the interim `code-graph.compileExport` output (`text`, `sha256`, `lineCount`, `revision`) and the future Gnosis compile response fixture (`{documentId, revision, schema, text, sha256, lineCount}`) through the same exact byte/SHA-256 oracle; export-route descriptors cover repeat-call byte determinism, no revision bump/change row/journal write, `Unauthenticated` on missing/wrong Bearer, `SchemaMismatch` for unsupported schema, `ValidationError` for an invalid graph, and `ConflictError` for a stale supplied `baseRevision`, all with zero mutation. The Emerald compiler remains the oracle/verifier when the engine route lands (`CodeExportPort` selects the Gnosis route when available); no export authority is duplicated.
+- AI tier fixtures (`ai-tiers.json`) cross `none`/`non-generative`/`non-code`/`full` with canonical `toolCatalog.minAiTier` metadata: `none` denies `emerald.search.semantic`/`emerald.attribution.query` with `AiTierDenied` and makes no provider call; `non-generative` allows embedding/decision search and attribution query but denies generative/fact/proposal tools; `non-code` allows fact compilation and attribution proposals; `full` adds LLM comment/code edit proposals only for explicit normal editor/refactor tools with preview/conflict/gates. Tier is operator-configured only, never supplied by tool args, and no tier permits background automatic writes. Fixtures also mirror canonical per-tool `reviewGated` metadata from `contracts.json` `toolCatalog`: `true` exactly for `emerald.file.save`, `emerald.file.import`, `emerald.refactor.apply`, `emerald.attribution.propose`, `emerald.fact.compile`; `false` for read/preview/test tools and for `emerald.review.approve|revise|reject|bulk`; conflicting/missing per-tool flag is a fixture failure (`SchemaMismatch`).
+- Test-run fixtures (D-10 Option A): sufficient debug-settings profile fixtures (precise coverage + sampling + reporter hook), synthetic raw run/trace fixtures, golden `emerald-test-run/1` derived document fixtures (sorted tests/lines, integer microseconds, half-up averages, `debugSettingsKey`), runner failure/timeout/crash/unavailable fixtures, and trace-tamper descriptors expecting `CoverageDataInvalid` with no stored test-run. Source-transform/rewrite descriptors expect `UnsupportedEdit`/`OperationUnsupported`; fixtures assume the distinct `emerald-tests` module materializes a Gnosis-derived snapshot and never rewrites source; language-specific test instrumentation adapters register through the same `TestRunnerPort`/trace contract without changing `emerald-tests`.
+- Language adapter fixtures (D-12): TS/JS default golden parse/graph fixtures, unsupported-language descriptors (for example `.py`/`.rb`) expecting `UnsupportedLanguage` with no fallback parser, and an alternate-adapter descriptor registering through the declared `ParserPort`/registry with no per-language branch in `code-graph` core.
+- Bridge auth fixtures (D-17 / D-21 / D-22 / revised FR-FOUNDATION-01, including P3-X-09 negatives): missing, wrong, or expired per-activation host capability, wrong signature/`alg`, wrong `aud` (not `emerald-gnosis`), wrong `scope`/`module`/`service` binding, invalid time predicates (canonical `capabilityValidation.timePredicates`: `exp <= now` strict with no grace, `iat > now + 30000`, `exp - iat <= 0` or `> 300000`; old `iat` remains valid until `exp`), `jti` replay within `exp`, revoked principal/session/module id or revoked `jti`, retired/unknown `kid` after host key rotation, and direct unauthenticated local loopback calls expect fail-closed `Unauthenticated` with zero engine call, zero mutation, and no unauthenticated retry; boundary-valid (e.g. `exp-iat==300000`, `iat==now+30000`) capability and newly rotated `kid` capability succeed with host-derived identity. **D-21 trusted invocation-context fixtures:** module handlers receive an opaque `InvocationHandle` bound per tool/action call from authenticated transport/session/principal/roles/kind/correlation; modules pass that handle on service requests; the host mints a per-call signed capability whose claims (`sub`, `module`, `roles`, `kind`, `transport`, `sessionId`, `iat`, `exp`, `jti`, `kid`, `aud`, `scope`) come from the handle; the bridge derives `Authorship` only via canonical `mapAuthorship` from signed principal attributes (never a precomputed signed authorship) and enforces guest/roles rules; missing/forged/bound-to-other-context handles and claim/handle mismatches fail closed (`NotAuthorized`/`Unauthenticated`) with zero service/engine call. **D-22 control-channel fixtures:** authenticated host→bridge control-channel messages distribute public keys by `kid`, rotate keys with a documented overlap window, retire old keys, and revoke principal/session/module/`jti`; deactivation/logout triggers immediate revocation on the next call (`Unauthenticated`, zero engine call/mutation, no retry); unauthenticated or malformed control messages are refused `Unauthenticated` with zero key/revocation state change; control-channel key/revocation material is fake-marker only and never logged. Body `caller`/`actor`/`authorship`/`principal`/`authority`/`role`/`correlationId`/`requestId` overrides expect `UnknownField`; an authenticated host-capability fixture (foundation-injected headers bound to `(module, service, principal/session)`) derives identity from host context; the bridge keeps a bounded `jti` accept/reject cache through `exp` and rejects rotated-out/revoked capabilities immediately; capability/principal headers and signing keys never appear in tool args, logs, status, render, or store records; connect/adopt mode is forbidden. Fixtures contain fake capability markers only.
+- Context fixtures (D-18 / D-21): closed business tool-argument fixtures never accept `correlationId`, `requestId`, `actor`, `principal`, `roles`, `authority`, `groups`, `origin`, `actingAgent`, `action`, or `caller`; carrying one returns `UnknownField`. `HarnessContext` carries only `correlationId` and optional `requestId`; `actor`/origin/principal come only from the trusted `mcp-contract`/foundation boundary, and per-call `InvocationHandle` opaque tokens are never serialized into `HarnessContext`, business args, logs, or reports.
+- Review Required fixtures (D-19/D-20/D-23/D-24; `tests/fixtures/emerald/review-required/**`): pending `PendingReview` records for `llm`/`mcp` origins (plus a `human` explicit-routing control that stays a normal draft unless operator-routed) across gated tools (`emerald.file.save`, `emerald.file.import`, `emerald.refactor.apply`, `emerald.attribution.propose`, `emerald.fact.compile`), fixed `rev-<hex>` IDs matching canonical `ids.review` minted through the `review` ID sequence kind, `projectId`, actingAgent `{principalId, transport, tool, correlationId}` bound from trusted context, `priorState:'existing'|'absent'`, targets with `documentId`/optional `path`/`baseRevision`/`graphHash`/`candidateGraphHash`/`highlightRanges: ReviewHighlightRange[]`/`priorState`, candidate changes, fixed `createdAt`/required `expiresAt` within `MAX_PENDING_REVIEW_AGE_MS`, and statuses `pending`/`stale`. Shared canonical shapes are used directly: `ReviewHighlightRange {startLine,endLine}`, `PendingReviewTarget`, `ReviewStageResult {status:'review-required', reviewId, highlights: ReviewHighlightRange[], targets}`, `PendingReviewStatus`, `ReviewFilter` (`origin: ChangeOrigin` incl. `human`, optional `timeRange.from/to`), `ReviewComment`, and `ReviewAgentFeedback`. Action fixtures cover: staging crosses modules only over the foundation event bus using correlated `emerald.review.stageRequest` → `emerald.review.stageReply` (closed/bounded payload, correlation propagated; no `ReviewStorePort` and no sibling import/call; staging modules never mutate authority), emits `emerald.review.staged` metadata only, and returns the shared `ReviewStageResult` with zero Gnosis authority mutation/zero `createSourceDocument`/`createFact`/`commitFile`/`commitBatch`/approval calls before approval; gated refactor staging consumes the preview token at staging and RC registers no committer. Queue full at `MAX_PENDING_REVIEWS` (after pruning stale/expired tombstones) refuses `OversizeInput` naming the limit key with zero authority mutation. Approve without comment commits atomically/conflict-checked through the D-24 sole approver path (`editor-ui` review action handler; staged refactor candidate batches invoke `gnosis-store.approveStagedBatch` exactly once and never a refactor committer or `commitBatch` from `refactor-cascade`), drops highlighting, and produces no agent alert/comment event; Approve with comment commits, logs `emerald.review.comment` (redacted copy) once, and delivers bounded intact comment feedback to the acting agent; Reject existing reverts/discards pending with silent no-comment behavior and zero authority change; Reject/Revise absent prior state deletes nothing in authority (zero delete/create calls; pending removed and absent stays absent); Revise always pings the acting agent to retry with/without comment; stale/conflict Approve (baseRevision/graphHash mismatch or `approveStagedBatch` conflict) refuses `ConflictError` with zero authority mutation, marks pending `stale`, clears `candidateChange`, and retains a bounded metadata tombstone listed for re-review/re-plan; `review.expire` fault/expiry performs `pending -> stale` with candidate cleared and metadata tombstone retained until pruning/withdraw, excluded from the default pending filter but listed under stale, and late action on the stale/expired tombstone refuses `ConflictError` (withdrawn/unknown item `InvalidState`), zero authority mutation. Direct non-review `emerald.refactor.apply` keeps its owning `CascadePlanStale` mapping, distinct from review-approval `ConflictError`. Origin/provenance fixtures bind `origin` from trusted `ToolInvocation`/`ToolGate`/`ToolContext` only and reject args carrying `origin`/`actingAgent`/`authority`/`action` as `UnknownField`. D-20 authority fixtures cover review actions (`emerald.review.approve`, `emerald.review.revise`, `emerald.review.reject`, `emerald.review.bulk`) as group `emerald-review`, `allowedTransports:['window']`, `allowedRoles:['admin']`, `mcpExposed:false`, `selfApprovalDenied:true`: window admin (Emerald Operator authority) allowed; window guest/user, MCP/LLM/agent callers, and acting-agent self-approval refused `NotAuthorized` or `SessionRequired` with zero mutation and no event/feedback. Queue fixtures cover composable AND filters over canonical `ReviewFilter` dimensions (agent, tool, subdirectory/path prefix, origin `ChangeOrigin` incl. human, target document, status pending/stale, time range with optional from/to, metadata search allow-list only — never source text), canonical layout filter/chip nodes (`emerald-review-filter-agent`, `emerald-review-filter-tool`, `emerald-review-filter-subdir`, `emerald-review-filter-origin`, `emerald-review-filter-target`, `emerald-review-filter-status`, `emerald-review-filter-time`, `emerald-review-filter-search`, `emerald-review-filter-count`, `emerald-review-filter-chips`, and `emerald-review-filter-chip-agent|tool|subdir|origin|target|status|time`), exact match count, named `emerald-review-empty` state, and bulk dispatch carrying `{filter, reviewIdSnapshot, expectedCount}`: applies only to the active filtered snapshot, excludes hidden items, revalidates whole snapshot first (new matching item or pending->stale status change -> `ConflictError`, zero mutation, refresh list), zero matches disables bulk buttons and sends no action, Approve All processes project groups in canonical ordering `projectId asc, reviewId asc` with per-group atomic batches (a group conflict leaves that group unchanged/listed and stops further groups; already-committed groups reported), and per-item/comment/feedback rules match single actions.
+- Playwright session fixtures (`tests/fixtures/emerald/playwright/**`): fresh temp profile/engine-store specs, window admin session fixture, operator/guest/agent MCP client token fixtures (fake markers only), PWS-01..PWS-15 session data, canonical selector table resolved from `strata/canonical/layout.json` (`emerald-shell-root`, `emerald-editor-lines`, `emerald-editor-line-<line>`, `emerald-editor-token-<line>-<span>`, `emerald-review-list`, `emerald-review-row-<reviewId>`, `emerald-review-origin-<reviewId>`, `emerald-review-target-<reviewId>`, `emerald-review-highlight-<line>`, `emerald-review-comment-<reviewId>`, `emerald-review-approve-<reviewId>`, `emerald-review-reject-<reviewId>`, `emerald-review-revise-<reviewId>`, `emerald-review-filter-agent`, `emerald-review-filter-tool`, `emerald-review-filter-subdir`, `emerald-review-filter-origin`, `emerald-review-filter-target`, `emerald-review-filter-status`, `emerald-review-filter-time`, `emerald-review-filter-search`, `emerald-review-filter-count`, `emerald-review-filter-chips`, `emerald-review-filter-chip-agent`, `emerald-review-filter-chip-tool`, `emerald-review-filter-chip-subdir`, `emerald-review-filter-chip-origin`, `emerald-review-filter-chip-target`, `emerald-review-filter-chip-status`, `emerald-review-filter-chip-time`, `emerald-review-bulk-comment`, `emerald-review-bulk-approve`, `emerald-review-bulk-reject`, `emerald-review-bulk-revise`, `emerald-review-empty`, `emerald-save-receipt`, `emerald-test-row-<testId>`, etc.), fake DOM/log/trace redaction markers, and failure-artifact specs. Fixtures never embed real secrets and never reuse a profile outside PWS-13's explicit relaunch/recovery of its own temp profile.
+- Corpus descriptors name the expected canonical refusal and target owner; expected-invalid payloads are loaded as untrusted data and never evaluated, executed, or treated as instructions.
+- Fake tokens/cookies/passwords/request bodies/host-path/stack markers are non-secret fake marker strings only and are never expected in rendered output, logs, exports, parity records, or gate reports. Bridge-auth capability fixtures are non-secret fake markers only and are never logged. Review comment fixtures may place a fake marker in a comment to prove the log/event copy is redacted while the separate bounded agent-feedback path returns the comment intact; only the agent-feedback assertion may expect the fake marker, and the feedback is never rendered/exported/persisted in logs.
+- Fake providers/store implement declared public ports only and operate in memory or under caller-supplied temp test roots; they perform no network calls and hold no real credentials. Fake tool catalog/provider seeds carry the operator-selected AI tier and the canonical per-tool `reviewGated` flag from `toolCatalog`, refuse `AiTierDenied` before any handler/provider call, and reject metadata conflicts (`SchemaMismatch`); fake bridge scenarios are fail-closed `Unauthenticated` unless the authenticated host-capability fixture is enabled, include D-21 `InvocationHandle`/signed-claim and D-22 control-channel/kid-rotation/revocation fixtures, and contain fake markers only.
+
+## 5. Invariants
+
+- **INV-OH-1 (layer law):** unit, integration, envelope, oracle, docs, live Electron, and Playwright session results are reported separately. `HarnessLayer` has exactly one identifier per layer: `docs`, `live-electron` (process/preflight/black-box live Electron leg), and `playwright` (Playwright session suite PWS-01..PWS-15 driving real renderer DOM events + parallel MCP client). `playwright` is the single canonical identifier for the Playwright session layer: no `liveElectron` alias, no `playwright-session` duplicate layer, and each report carries exactly one `layer` value. Envelope-green is never app-green. `appGreen` requires passing `live-electron` and `playwright` evidence with a usable DISPLAY, fresh profile/store, and authenticated loopback bridge capability; unavailable prerequisites produce a narrow park with an explicit surface and reason, never a pass.
+- **INV-OH-2 (export oracle):** compiled exports are compared as exact UTF-8 bytes and SHA-256; line endings, trailing newline, BOM, and whitespace are never normalized away; any byte drift is a failure.
+- **INV-OH-3 (graph oracle):** canonical graphs are compared for exact node/edge/order equality after canonical JSON serialization; no heuristic normalization; first difference is reported deterministically.
+- **INV-OH-4 (no wildcard expectations):** refusal assertions require exact canonical refusal names and structured log fields; noncanonical names, unknown expectation keys, and wildcard-style expectations are refused.
+- **INV-OH-5 (no production authority):** the harness never imports sibling internals or production module code, never writes production source or canonical/L1 design files, never generates source semantics, and writes only to caller-supplied temp test output roots or in-memory fakes. Production modules never import the harness.
+- **INV-OH-6 (fixture integrity and safety):** fixture paths stay inside the fixture root; sizes/depths obey canonical limits; fixture payloads are data only; no real secrets are embedded; fake markers never appear in expected logs/render/export or assertion output.
+- **INV-OH-7 (determinism and containment):** clock/id/fault scopes are explicit, nested, and restored LIFO; fake store optimistic concurrency and batch atomicity hold with zero mutation on refusal; all failures are `Outcome` values or assertion results, never uncaught throws or unhandled rejections.
+- **INV-OH-8 (gate honesty):** `collectReleaseGate` requires explicit evidence for unit, integration, envelope, oracle, docs, live-electron, and playwright layers; missing, parked, or failing evidence makes `releaseReady` false and never app-green; stale pending decision markers make docs evidence fail. A parked `playwright` session never yields app-green, and a green `playwright` run never substitutes for `live-electron` (or vice versa).
+- **INV-OH-9 (canonical names only):** harness refusals, faults, tools, limits, vectors, and batteries come from `strata/canonical/*.json`; harness refusals log through the shared-contracts log schema under subsystem `oracle-harness`.
+- **INV-OH-10 (live leg isolation):** the live Electron leg requires a usable DISPLAY, a fresh empty temp profile, a fresh temp engine store, the installed foundation host, an authenticated host-capability bridge context (else narrow park `bridge-auth-unavailable`), and only the declared loopback service; it never writes a host profile or workspace file and never logs tokens or raw host paths.
+- **INV-OH-11 (D-04/D-12 fixture fidelity):** fixture graphs and ontology fixtures assert per-file Gnosis document partitioning (one project manifest, one `source-file` document per file, auxiliary derived documents), built-in `Content` base node kinds with custom ontology types only as annotations, stable local node IDs with positions in values, unresolved/external invocation `target:null` with no fake Link edge, and TS/JS default plus adapter-registry fixtures (`UnsupportedLanguage` for unregistered language; no per-language branch in `code-graph` core).
+- **INV-OH-12 (D-07 export oracle):** `compareExportBytes` is the single export oracle for both interim `CodeGraphPort.compileExport` output and the future Gnosis compile export response; comparison is exact UTF-8 bytes, SHA-256, and line count with no normalization, and engine-route fixtures assert zero revision/change-row mutation and no second authority.
+- **INV-OH-13 (D-09 AI tiers):** fixture/assertion tier checks use only canonical `aiTiers` order and `toolCatalog.minAiTier`; lower tiers return `AiTierDenied` before provider/handler call, tier is operator-configured only, and `full` code/comment proposals apply only through explicit normal editor/refactor tools and gates.
+- **INV-OH-14 (D-10 Option A fixtures):** test-run fixtures target the distinct `emerald-tests` module and `TestRunnerPort`/trace contract, keep source graphs/workspace immutable, refuse source-transform/rewrite requests with `UnsupportedEdit`/`OperationUnsupported`, and store only a validated derived `test-run` document.
+- **INV-OH-15 (D-17/D-18/D-21/D-22 boundaries):** bridge-auth fixtures fail closed `Unauthenticated` with zero engine call/mutation and refuse body `caller`/`actor`/`authorship`/principal/authority overrides as `UnknownField`; wrong `aud`/`scope`/`module`/`service`, invalid time predicates (canonical `capabilityValidation.timePredicates`: `exp <= now` strict, `iat > now + 30000`, `exp - iat <= 0` or `> 300000`; old `iat` valid until `exp`), oversized token, `jti` replay, revoked ids, and retired/unknown `kid` after key rotation are also `Unauthenticated` with zero engine call. D-21 fixtures require the per-call `InvocationHandle` and signed principal claims bound from authenticated context; the bridge derives `Authorship` only via canonical `mapAuthorship` (never signed precomputed authorship), and missing/forged/mismatched handles fail closed. D-22 fixtures require authenticated host→bridge control-channel key distribution/rotation overlap/retirement and immediate principal/session/module/jti revocation (deactivation/logout next call denied, zero state change on unauthenticated control messages). Transport context (`correlationId`, `requestId`, `actor`, `principal`, `roles`, `authority`, `origin`, `actingAgent`, `action`) is never accepted inside closed business tool arguments (`UnknownField`).
+- **INV-OH-16 (D-19/D-23/D-24 Review Required fixtures/assertions):** staging is non-authoritative (zero Gnosis mutation/create call before Approve) and crosses modules only via correlated event-bus `emerald.review.stageRequest` → `emerald.review.stageReply` (no `ReviewStorePort`/sibling call), emitting `emerald.review.staged` metadata only and returning shared `ReviewStageResult`; queue full at `MAX_PENDING_REVIEWS` refuses `OversizeInput`. `editor-ui` review action handler is the sole approver; staged refactor candidates approve through `gnosis-store.approveStagedBatch` (RC registers no committer and never commits approved reviews); direct non-review `emerald.refactor.apply` keeps `CascadePlanStale`, review-approval stale/conflict returns `ConflictError`. Approve commits conflict-checked and drops highlighting, silent without comment; Reject reverts/discards pending with silent no-comment behavior and, for absent prior state, zero authority deletion/create; Revise always pings the acting agent; any non-empty bounded comment is logged once as redacted `emerald.review.comment` and returned intact within bound on the separate agent-feedback path; stale Approve refuses `ConflictError` with zero authority mutation, clears `candidateChange`, and keeps a `stale` metadata tombstone listed; expiry via `review.expire` performs `pending -> stale` tombstone (pending filter excludes stale; late action `ConflictError`; withdrawn/unknown `InvalidState`) with zero authority mutation; queue filters combine AND over canonical `ReviewFilter` metadata only (origin `ChangeOrigin` incl. human; optional timeRange from/to), show canonical filter/chip nodes, exact count and named empty state, and bulk actions act only on the active filtered snapshot with whole-snapshot revalidation, `ConflictError` zero-mutation on drift/new/stale items, and canonical group ordering `projectId asc, reviewId asc`; zero matches disables buttons with no action sent.
+- **INV-OH-17 (D-20 review-action authority):** `emerald.review.approve`, `emerald.review.revise`, `emerald.review.reject`, and `emerald.review.bulk` are group `emerald-review`, window admin (Emerald Operator authority) only (`allowedTransports:['window']`, `mcpExposed:false`, `selfApprovalDenied:true`, `reviewGated:false`); MCP/LLM/agent callers and self-approval are refused `NotAuthorized`/`SessionRequired` with zero mutation; origin/provenance (`ChangeOrigin` incl. human explicit routing) comes from trusted `ToolInvocation`/`ToolGate`/`ToolContext`, never args (`origin`/`actingAgent`/`authority`/`action` args -> `UnknownField`); canonical per-tool `reviewGated` metadata matches `toolCatalog` (true for the five gated tools, false otherwise).
+- **INV-OH-18 (Playwright session law):** Playwright sessions launch the installed `provident-electron` runtime with a fresh temp profile (`--provident-user-data=<temp>`) and fresh temp Gnosis engine store, wait canonical readiness nodes, use canonical selectors from `layout.json` including review filters/chips (`emerald-review-filter-agent`, `emerald-review-filter-tool`, `emerald-review-filter-subdir`, `emerald-review-filter-origin`, `emerald-review-filter-target`, `emerald-review-filter-status`, `emerald-review-filter-time`, `emerald-review-filter-search`, `emerald-review-filter-count`, `emerald-review-filter-chips`, and `emerald-review-filter-chip-agent|tool|subdir|origin|target|status|time`), drive real DOM click/type/keyboard/focus plus a parallel real MCP client, and record PWS-01..PWS-15 parity/refusal/log evidence. No `provident.dispatch` substitute for a required real-click assertion; non-fresh profile/store or non-loopback service is refused/parked; trace/screenshot/video artifacts are failure-only, post-redaction, and fake-marker only; missing DISPLAY with xvfb unavailable records narrow `park: display-unavailable` and never app-green; no orphan processes or host profile/workspace writes.
+
+## 6. Refusals and limits references
+
+- Canonical refusals used at the harness boundary (names from `strata/canonical/refusals.json`): `InvalidArgument`, `MissingField`, `UnknownField`, `ValueOutOfRange`, `OversizeInput`, `PathInvalid`, `PathOutsideProject`, `SchemaMismatch`, `ExportMismatch`, `GraphInvalid`, `GraphTooLarge`, `FileTooLarge`, `UnresolvedReference`, `UnsupportedLanguage`, `UnsupportedEdit`, `OperationUnsupported`, `ConflictError`, `Unauthenticated`, `ValidationError`, `EngineUnavailable`, `EngineError`, `ProviderUnavailable`, `ProviderError`, `AttributionInvalid`, `CoverageDataInvalid`, `NotAuthorized`, `ToolGroupDisabled`, `ReadOnlyProject`, `AiTierDenied`, `SessionRequired`, `CascadePlanStale`, `BufferConflict`, `InvalidState`, `InternalError`.
+- Limits referenced only by canonical key: `MAX_SOURCE_FILE_BYTES`, `MAX_SOURCE_FILE_LINES`, `MAX_LINE_LENGTH_CHARS`, `MAX_BLOCK_DEPTH`, `MAX_BLOCKS_PER_FILE`, `MAX_NODES_PER_GRAPH`, `MAX_EDGES_PER_GRAPH`, `MAX_GRAPH_PAYLOAD_BYTES`, `MAX_PARSE_TIMEOUT_MS`, `MAX_EXPORT_BYTES`, `MAX_PROJECT_FILES`, `MAX_PATH_CHARS`, `MAX_CASCADE_FILES`, `MAX_CASCADE_EDITS`, `MAX_CASCADE_PREVIEW_ITEMS`, `MAX_COMMIT_PLAN_AGE_MS`, `MAX_SEARCH_QUERY_CHARS`, `MAX_SEARCH_TOP_K`, `MAX_EMBEDDING_INPUT_CHARS`, `MAX_ATTRIBUTION_CANDIDATES`, `MAX_FACT_KEY_CHARS`, `MAX_RATIONALE_CHARS`, `MAX_TEST_EVENTS`, `MAX_TEST_LINE_ROWS`, `MAX_TOOL_ARG_BYTES`, `MAX_LOG_DETAIL_CHARS`, `MAX_CORRELATION_ID_CHARS`, `MAX_TITLE_CHARS`, `MAX_PENDING_REVIEWS`, `MAX_PENDING_REVIEW_AGE_MS`, `MAX_REVIEW_COMMENT_CHARS`.
+- Canonical review events referenced from `strata/canonical/contracts.json` `events`: `emerald.review.staged`, `emerald.review.approved`, `emerald.review.rejected`, `emerald.review.revise`, `emerald.review.comment`, plus D-23 staging transport `emerald.review.stageRequest` and `emerald.review.stageReply`; review tools/group/limits/action authority/staging transport/approval committer/ordering key/filter-chip nodes come from `contracts.json` `reviewPolicy` and `layout.json` (no local duplicates).
+
+## 7. Integration rules, dependencies, and consumers
+
+- **Depends on:** `shared-contracts` public surface and canonical JSON; `mcp-contract` public `ToolCatalogPort` for catalog/gate fixtures. All other provider interactions go through declared public ports only; no sibling internals.
+- **Consumed by:** test suites, verification scripts, and the release-gate/packaging workflow only. No production module imports or depends on `oracle-harness`; no cycle exists.
+- **Boundary rules:** test doubles are never installed as runtime providers; live/integration drivers exercise public tools/ports as black boxes; harness assertions capture structured logs through a test-owned `LogSink` and never become a second production audit authority.
+- **Ownership:** only `tests/harness/**`, `tests/e2e/playwright/**`, `tests/fixtures/emerald/**`, and `scripts/verify-*.mjs` are owned. Canonical JSON, L1 docs, sibling L2/L3 docs, and production code are read-only. Any needed canonical name/limit/fault/vector addition is a finding to L1, never a local invention.
+- **Parity/evidence:** parity records report P0–P3 comparisons explicitly; the release-gate runner records each layer's status and park reasons and never conflates envelope-green with app-green. `HarnessLayer` has a single `live-electron` identifier for the process/preflight/black-box live Electron leg and a single `playwright` identifier for the Playwright PWS-01..PWS-15 session layer; both are required by `collectReleaseGate`, and no duplicate alias (`liveElectron`, `playwright-session`) exists. The L1 Playwright plan's "live assembled Electron" label describes the assembled family; the harness keeps the two evidence sets separate so neither substitutes for the other.
+- **Ruling application:** D-04/D-07/D-09/D-10/D-12/D-17/D-18/D-19/D-20/D-21/D-22/D-23/D-24 are ruled and applied to fixtures/assertions/cases with no pending decision markers. Gnosis rejected export request and revised FR-FOUNDATION-01 are tracked external dependencies: the interim export oracle and fail-closed bridge-auth fixtures (including the P3-X-09 negatives and D-21 invocation-handle/signed-claims + D-22 control-channel/key-rotation/revocation cases) remain in effect until those upstream changes land.
+
+<!-- BEGIN GENERATED CANONICAL REFERENCE -->
+> Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
+
+- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.5.0`; Gnosis service `http://127.0.0.1:3789`.
+- **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
+- **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
+- **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
+- **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.
+<!-- END GENERATED CANONICAL REFERENCE -->

@@ -1,0 +1,37 @@
+{
+  "schema": "emerald-canonical-attack-vectors/1",
+  "vectors": [
+    {"id": "AV-01", "title": "Unauthorized tool or privilege escalation", "owner": "mcp-contract"},
+    {"id": "AV-02", "title": "Service token theft or cross-origin exfiltration", "owner": "gnosis-store"},
+    {"id": "AV-03", "title": "Path traversal or project-root escape", "owner": "code-graph"},
+    {"id": "AV-04", "title": "Malformed graph or code payload injection", "owner": "code-graph"},
+    {"id": "AV-05", "title": "Stale revision lost update or race", "owner": "gnosis-store"},
+    {"id": "AV-06", "title": "Broken or stale reference used in cascade or export", "owner": "refactor-cascade"},
+    {"id": "AV-07", "title": "Parser resource exhaustion or hostile source text", "owner": "code-graph"},
+    {"id": "AV-08", "title": "Prompt injection or poisoned retrieval steering a mutation", "owner": "ai-tooling"},
+    {"id": "AV-09", "title": "Secret or raw-path leakage in logs, render, or export", "owner": "shared-contracts"},
+    {"id": "AV-10", "title": "Tool argument confusion or unknown-field smuggling", "owner": "shared-contracts"},
+    {"id": "AV-11", "title": "Dependency cycle, sibling reach-in, or namespace collision", "owner": "mcp-contract"},
+    {"id": "AV-12", "title": "Test instrumentation tampering or spoofed coverage", "owner": "test-instrumentation"},
+    {"id": "AV-13", "title": "Fan-out denial of service", "owner": "editor-ui"},
+    {"id": "AV-14", "title": "Prototype pollution in graph JSON values", "owner": "shared-contracts"},
+    {"id": "AV-15", "title": "Untrusted provider output forging citations or authority", "owner": "ai-tooling"},
+    {"id": "AV-16", "title": "Nondeterministic or mismatched export", "owner": "code-graph"},
+    {"id": "AV-17", "title": "Stale pending decision or contract drift", "owner": "shared-contracts"},
+    {"id": "AV-18", "title": "UI direct-write bypass of the code graph", "owner": "editor-ui"}
+  ],
+  "batteries": [
+    {"id": "ATK-E2E-01", "title": "Auth, principal, and tool-group gates"},
+    {"id": "ATK-E2E-02", "title": "Stale revision conflict with zero mutation"},
+    {"id": "ATK-E2E-03", "title": "Malformed graph and source refusal with structured log"},
+    {"id": "ATK-E2E-04", "title": "Path traversal import and export"},
+    {"id": "ATK-E2E-05", "title": "Atomic multi-file cascade and rollback"},
+    {"id": "ATK-E2E-06", "title": "Secret, token, and raw-path redaction"},
+    {"id": "ATK-E2E-07", "title": "Injected retrieval cannot mutate without confirmation"},
+    {"id": "ATK-E2E-08", "title": "Oversize, deep nesting, and fan-out limits"},
+    {"id": "ATK-E2E-09", "title": "Test instrumentation integrity and stored metrics"},
+    {"id": "ATK-E2E-10", "title": "UI and MCP handler parity"},
+    {"id": "ATK-E2E-11", "title": "Foundation preflight and Gnosis auth handshake"},
+    {"id": "ATK-E2E-12", "title": "Deterministic export byte oracle and canonical gate evidence"}
+  ]
+}

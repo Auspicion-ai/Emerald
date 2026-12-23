@@ -1,0 +1,431 @@
+{
+  "schema": "emerald-module-manifest/1",
+  "name": "emerald-editor",
+  "appNamespace": "emerald",
+  "tools": [
+    {
+      "internalName": "module:emerald-editor.emerald.capabilities",
+      "tool": "emerald.capabilities",
+      "group": "read",
+      "mutates": false,
+      "uiAction": null,
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.project.open",
+      "tool": "emerald.project.open",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "open-project",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.project.list",
+      "tool": "emerald.project.list",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "list-projects",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.file.read_graph",
+      "tool": "emerald.file.read_graph",
+      "group": "read",
+      "mutates": false,
+      "uiAction": null,
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.file.read_source",
+      "tool": "emerald.file.read_source",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "open-file",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.file.import",
+      "tool": "emerald.file.import",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "import-file",
+      "minAiTier": null,
+      "reviewGated": true
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.file.save",
+      "tool": "emerald.file.save",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "save-file",
+      "minAiTier": null,
+      "reviewGated": true
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.file.export",
+      "tool": "emerald.file.export",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "export-file",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.symbol.find",
+      "tool": "emerald.symbol.find",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "find-symbol",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.review.approve",
+      "tool": "emerald.review.approve",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-approve",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.review.reject",
+      "tool": "emerald.review.reject",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-reject",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.review.revise",
+      "tool": "emerald.review.revise",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-revise",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.review.bulk",
+      "tool": "emerald.review.bulk",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-bulk",
+      "minAiTier": null,
+      "reviewGated": false
+    }
+  ],
+  "publicTools": [
+    {
+      "tool": "emerald.project.open",
+      "name": "emerald.project.open",
+      "action": "open-project"
+    },
+    {
+      "tool": "emerald.project.list",
+      "name": "emerald.project.list",
+      "action": "list-projects"
+    },
+    {
+      "tool": "emerald.file.read_source",
+      "name": "emerald.file.read_source",
+      "action": "open-file"
+    },
+    {
+      "tool": "emerald.file.import",
+      "name": "emerald.file.import",
+      "action": "import-file"
+    },
+    {
+      "tool": "emerald.file.save",
+      "name": "emerald.file.save",
+      "action": "save-file"
+    },
+    {
+      "tool": "emerald.file.export",
+      "name": "emerald.file.export",
+      "action": "export-file"
+    },
+    {
+      "tool": "emerald.symbol.find",
+      "name": "emerald.symbol.find",
+      "action": "find-symbol"
+    },
+    {
+      "tool": "emerald.review.approve",
+      "name": "emerald.review.approve",
+      "action": "review-approve"
+    },
+    {
+      "tool": "emerald.review.reject",
+      "name": "emerald.review.reject",
+      "action": "review-reject"
+    },
+    {
+      "tool": "emerald.review.revise",
+      "name": "emerald.review.revise",
+      "action": "review-revise"
+    },
+    {
+      "tool": "emerald.review.bulk",
+      "name": "emerald.review.bulk",
+      "action": "review-bulk"
+    }
+  ],
+  "groups": [
+    {
+      "id": "emerald-edit",
+      "label": "Emerald Edit",
+      "tools": [
+        "emerald.project.open",
+        "emerald.file.import",
+        "emerald.file.save"
+      ]
+    },
+    {
+      "id": "emerald-review",
+      "label": "Emerald Review",
+      "tools": [
+        "emerald.review.approve",
+        "emerald.review.reject",
+        "emerald.review.revise",
+        "emerald.review.bulk"
+      ]
+    }
+  ],
+  "panes": [
+    {
+      "id": "pane-emerald-explorer",
+      "zone": "left",
+      "title": "Explorer",
+      "bodyId": "emerald-explorer-tree"
+    },
+    {
+      "id": "pane-emerald-symbols",
+      "zone": "left",
+      "title": "Symbols",
+      "bodyId": "emerald-symbol-list"
+    },
+    {
+      "id": "pane-emerald-review",
+      "zone": "right",
+      "title": "Review",
+      "bodyId": "emerald-review-list"
+    }
+  ],
+  "templates": [
+    {
+      "key": "editor",
+      "label": "Editor",
+      "target": "stage-emerald-editor",
+      "stage": "author-editor",
+      "constraint": {
+        "kind": "runtime-target",
+        "targetPrefix": "editor-"
+      }
+    }
+  ],
+  "styles": [
+    {
+      "id": "emerald-editor-theme",
+      "text": ":root{--emerald-token-keyword:inherit;--emerald-token-string:inherit;--emerald-token-comment:inherit;--emerald-token-number:inherit;--emerald-token-type:inherit;--emerald-token-function:inherit;--emerald-token-declaration:inherit;--emerald-token-invocation:inherit;--emerald-token-operator:inherit;--emerald-token-punctuation:inherit;--emerald-token-identifier:inherit}"
+    }
+  ],
+  "services": [
+    {
+      "name": "gnosis",
+      "endpoint": "http://127.0.0.1:3789",
+      "methods": [
+        "POST"
+      ],
+      "auth": "host-capability",
+      "capability": {
+        "audience": "emerald-gnosis",
+        "scope": "emerald-store:gnosis",
+        "keyIdRef": "ring-1"
+      }
+    }
+  ],
+  "addresses": [
+    "emerald-drafts"
+  ],
+  "families": [
+    {
+      "root": "emerald-drafts",
+      "record": "EditorDraft",
+      "durable": true
+    }
+  ],
+  "requests": [
+    "emerald.capabilities",
+    "emerald.project.open",
+    "emerald.project.list",
+    "emerald.file.read_graph",
+    "emerald.file.read_source",
+    "emerald.file.import",
+    "emerald.file.save",
+    "emerald.file.export",
+    "emerald.symbol.find",
+    "emerald.review.approve",
+    "emerald.review.reject",
+    "emerald.review.revise",
+    "emerald.review.bulk"
+  ],
+  "events": {
+    "subscribe": [
+      "emerald.search.openFile",
+      "emerald.review.stageRequest"
+    ],
+    "publish": [
+      "emerald.project.changed",
+      "emerald.file.changed",
+      "emerald.review.staged",
+      "emerald.review.approved",
+      "emerald.review.rejected",
+      "emerald.review.revise",
+      "emerald.review.comment",
+      "emerald.review.stageReply"
+    ]
+  },
+  "toolCatalog": [
+    {
+      "name": "emerald.capabilities",
+      "group": "read",
+      "mutates": false,
+      "uiAction": null,
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.project.open",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "open-project",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.project.list",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "list-projects",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.file.read_graph",
+      "group": "read",
+      "mutates": false,
+      "uiAction": null,
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.file.read_source",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "open-file",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.file.import",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "import-file",
+      "minAiTier": null,
+      "reviewGated": true
+    },
+    {
+      "name": "emerald.file.save",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "save-file",
+      "minAiTier": null,
+      "reviewGated": true
+    },
+    {
+      "name": "emerald.file.export",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "export-file",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.symbol.find",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "find-symbol",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.review.approve",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-approve",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.review.reject",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-reject",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.review.revise",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-revise",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.review.bulk",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-bulk",
+      "minAiTier": null,
+      "reviewGated": false
+    }
+  ],
+  "reviewPolicy": {
+    "setting": "reviewRequired",
+    "gatedTools": [
+      "emerald.file.save",
+      "emerald.file.import",
+      "emerald.refactor.apply",
+      "emerald.attribution.propose",
+      "emerald.fact.compile"
+    ],
+    "reviewActions": {
+      "tools": [
+        "emerald.review.approve",
+        "emerald.review.revise",
+        "emerald.review.reject",
+        "emerald.review.bulk"
+      ],
+      "group": "emerald-review",
+      "allowedTransports": [
+        "window"
+      ],
+      "allowedRoles": [
+        "admin"
+      ],
+      "mcpExposed": false,
+      "selfApprovalDenied": true,
+      "refusal": "NotAuthorized",
+      "authorityNote": "foundation role admin + window origin + live sessionId; operator is Emerald authority label derived from human admin, not a signed foundation role"
+    }
+  }
+}

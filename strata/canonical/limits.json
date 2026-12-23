@@ -1,0 +1,287 @@
+{
+  "schema": "emerald-canonical-limits/1",
+  "limits": [
+    {
+      "key": "MAX_SOURCE_FILE_BYTES",
+      "value": 1048576,
+      "unit": "bytes",
+      "appliesTo": "single source file parse/import/export"
+    },
+    {
+      "key": "MAX_SOURCE_FILE_LINES",
+      "value": 20000,
+      "unit": "lines",
+      "appliesTo": "single source file"
+    },
+    {
+      "key": "MAX_LINE_LENGTH_CHARS",
+      "value": 4096,
+      "unit": "characters",
+      "appliesTo": "single source line"
+    },
+    {
+      "key": "MAX_BLOCK_DEPTH",
+      "value": 64,
+      "unit": "levels",
+      "appliesTo": "recursive block nesting"
+    },
+    {
+      "key": "MAX_BLOCKS_PER_FILE",
+      "value": 4096,
+      "unit": "blocks",
+      "appliesTo": "source-file graph blocks"
+    },
+    {
+      "key": "MAX_NODES_PER_GRAPH",
+      "value": 200000,
+      "unit": "nodes",
+      "appliesTo": "one Gnosis document graph; exceeds line + block + declaration/invocation worst case for MAX_SOURCE_FILE_LINES"
+    },
+    {
+      "key": "MAX_EDGES_PER_GRAPH",
+      "value": 400000,
+      "unit": "edges",
+      "appliesTo": "one Gnosis document graph"
+    },
+    {
+      "key": "MAX_GRAPH_PAYLOAD_BYTES",
+      "value": 1048576,
+      "unit": "bytes",
+      "appliesTo": "encoded Gnosis graph request payload"
+    },
+    {
+      "key": "MAX_PARSE_TIMEOUT_MS",
+      "value": 5000,
+      "unit": "milliseconds",
+      "appliesTo": "single file parse"
+    },
+    {
+      "key": "MAX_EXPORT_BYTES",
+      "value": 1048576,
+      "unit": "bytes",
+      "appliesTo": "compiled file export"
+    },
+    {
+      "key": "MAX_PROJECT_FILES",
+      "value": 5000,
+      "unit": "files",
+      "appliesTo": "one project"
+    },
+    {
+      "key": "MAX_PATH_CHARS",
+      "value": 1024,
+      "unit": "characters",
+      "appliesTo": "project-relative path"
+    },
+    {
+      "key": "MAX_CASCADE_FILES",
+      "value": 100,
+      "unit": "files",
+      "appliesTo": "one refactor cascade; matches Gnosis POST /batch operation cap"
+    },
+    {
+      "key": "MAX_CASCADE_EDITS",
+      "value": 500,
+      "unit": "edit operations",
+      "appliesTo": "one refactor cascade"
+    },
+    {
+      "key": "MAX_CASCADE_PREVIEW_ITEMS",
+      "value": 500,
+      "unit": "items",
+      "appliesTo": "one preview answer"
+    },
+    {
+      "key": "MAX_COMMIT_PLAN_AGE_MS",
+      "value": 300000,
+      "unit": "milliseconds",
+      "appliesTo": "preview token validity window"
+    },
+    {
+      "key": "MAX_ACTIVE_PREVIEWS",
+      "value": 32,
+      "unit": "previews",
+      "appliesTo": "in-memory refactor preview store per activation"
+    },
+    {
+      "key": "MAX_EDITOR_VIEWPORT_LINES",
+      "value": 120,
+      "unit": "line nodes",
+      "appliesTo": "rendered editor viewport"
+    },
+    {
+      "key": "MAX_EDITOR_BUFFER_LINES",
+      "value": 20000,
+      "unit": "lines",
+      "appliesTo": "editor buffer and code graph"
+    },
+    {
+      "key": "MAX_SEARCH_QUERY_CHARS",
+      "value": 500,
+      "unit": "characters",
+      "appliesTo": "semantic search query"
+    },
+    {
+      "key": "MAX_SEARCH_TOP_K",
+      "value": 50,
+      "unit": "results",
+      "appliesTo": "semantic search and attribution candidates"
+    },
+    {
+      "key": "MAX_EMBEDDING_INPUT_CHARS",
+      "value": 8000,
+      "unit": "characters",
+      "appliesTo": "one embedding input chunk"
+    },
+    {
+      "key": "MAX_ATTRIBUTION_CANDIDATES",
+      "value": 100,
+      "unit": "candidates",
+      "appliesTo": "one attribution query"
+    },
+    {
+      "key": "MAX_FACT_KEY_CHARS",
+      "value": 200,
+      "unit": "characters",
+      "appliesTo": "Gnosis factKey"
+    },
+    {
+      "key": "MAX_RATIONALE_CHARS",
+      "value": 4000,
+      "unit": "characters",
+      "appliesTo": "attribution rationale text"
+    },
+    {
+      "key": "MAX_CHANGE_BUFFER_EVENTS",
+      "value": 256,
+      "unit": "events",
+      "appliesTo": "bridge bounded change-feed ring"
+    },
+    {
+      "key": "MAX_CHANGE_BATCH_EVENTS",
+      "value": 100,
+      "unit": "events",
+      "appliesTo": "one change-feed poll response"
+    },
+    {
+      "key": "MAX_TEST_EVENTS",
+      "value": 50000,
+      "unit": "events",
+      "appliesTo": "one instrumented test run"
+    },
+    {
+      "key": "MAX_TEST_LINE_ROWS",
+      "value": 5000,
+      "unit": "line rows",
+      "appliesTo": "one stored test-run record"
+    },
+    {
+      "key": "MAX_TOOL_ARG_BYTES",
+      "value": 1048576,
+      "unit": "bytes",
+      "appliesTo": "one MCP/tool argument object"
+    },
+    {
+      "key": "MAX_LOG_DETAIL_CHARS",
+      "value": 512,
+      "unit": "characters",
+      "appliesTo": "redacted log detail field"
+    },
+    {
+      "key": "MAX_CORRELATION_ID_CHARS",
+      "value": 128,
+      "unit": "characters",
+      "appliesTo": "correlationId and requestId"
+    },
+    {
+      "key": "MAX_PROJECT_NAME_CHARS",
+      "value": 100,
+      "unit": "characters",
+      "appliesTo": "project/wiki name"
+    },
+    {
+      "key": "MAX_TITLE_CHARS",
+      "value": 200,
+      "unit": "characters",
+      "appliesTo": "Gnosis document title"
+    },
+    {
+      "key": "MAX_UI_PALETTE_ITEMS",
+      "value": 100,
+      "unit": "items",
+      "appliesTo": "command palette and search lists"
+    },
+    {
+      "key": "MAX_RATE_BURST",
+      "value": 60,
+      "unit": "requests",
+      "appliesTo": "per-caller burst budget"
+    },
+    {
+      "key": "MAX_RATE_PER_MINUTE",
+      "value": 120,
+      "unit": "requests",
+      "appliesTo": "per-caller sustained budget"
+    },
+    {
+      "key": "MAX_PENDING_REVIEWS",
+      "value": 100,
+      "unit": "pending reviews",
+      "appliesTo": "one review queue"
+    },
+    {
+      "key": "MAX_PENDING_REVIEW_AGE_MS",
+      "value": 3600000,
+      "unit": "milliseconds",
+      "appliesTo": "pending review lifetime"
+    },
+    {
+      "key": "MAX_REVIEW_COMMENT_CHARS",
+      "value": 1000,
+      "unit": "characters",
+      "appliesTo": "review action comment field"
+    },
+    {
+      "key": "MAX_CAPABILITY_TTL_MS",
+      "value": 300000,
+      "unit": "milliseconds",
+      "appliesTo": "host capability lifetime"
+    },
+    {
+      "key": "MAX_CLOCK_SKEW_MS",
+      "value": 30000,
+      "unit": "milliseconds",
+      "appliesTo": "host capability iat/exp skew"
+    },
+    {
+      "key": "MAX_CONTROL_MESSAGE_BYTES",
+      "value": 65536,
+      "unit": "bytes",
+      "appliesTo": "host control channel message"
+    },
+    {
+      "key": "MAX_REVOCATION_ENTRIES",
+      "value": 10000,
+      "unit": "entries",
+      "appliesTo": "bridge revocation retention through max exp"
+    },
+    {
+      "key": "MAX_POLICY_MODULES",
+      "value": 64,
+      "unit": "modules",
+      "appliesTo": "policy allowedModules list"
+    },
+    {
+      "key": "MAX_CAPABILITY_TOKEN_BYTES",
+      "value": 8192,
+      "unit": "bytes",
+      "appliesTo": "one host capability token/header"
+    },
+    {
+      "key": "MAX_JTI_CACHE_ENTRIES",
+      "value": 10000,
+      "unit": "entries",
+      "appliesTo": "bridge jti replay cache (fail-closed overflow)"
+    }
+  ]
+}

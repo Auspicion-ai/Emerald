@@ -1,0 +1,1266 @@
+{
+  "schema": "emerald-canonical-contracts/1",
+  "project": "Emerald",
+  "designStatus": "FROZEN for implementation (2026-12-23): rulings through D-29 recorded; provident-electron 0.5.0 supplies FR-FOUNDATION-01 host capability/control channel; canonical hostRange ^0.5.0; implementation started at unit 1 shared-contracts.",
+  "foundation": {
+    "host": "provident-electron",
+    "hostRange": "^0.5.0",
+    "renderer": "provident-ssr",
+    "moduleModel": "foundation JSON manifest with optional main and client halves",
+    "uiAuthority": "every non-chrome UI element is authored as provident graph data and rendered by the foundation; no hand-written DOM outside owned page-scoped handles",
+    "gnosisServiceName": "gnosis",
+    "gnosisEndpoint": "http://127.0.0.1:3789",
+    "gnosisEndpointMeaning": "Emerald-owned local loopback bridge declared to the foundation service door; the Gnosis engine itself is reached only by the bridge",
+    "gnosisEngineDefaultEndpoint": "http://127.0.0.1:3790",
+    "gnosisMethods": [
+      "POST"
+    ],
+    "gnosisAuth": "the bridge receives the Gnosis spawn token over its own child stdout and presents Authorization: Bearer <spawn-token> to the engine on every route except GET /engine/status; token never enters a module manifest, tool argument, log, or rendered node; fail closed on 401",
+    "bridgeConstraint": "provident-electron ^0.5.0 host-capability mode injects Authorization/Module/Correlation headers and mints per-call Ed25519 capabilities from the InvocationHandle (additive second handler argument); Emerald bridge uses only the capability-mode path for module routes. The bridge still spawns the Gnosis engine itself over stdout handshake and serves the POST-only loopback bridge/control surfaces; no unauthenticated loopback fallback and no connect/adopt mode.",
+    "capabilityAuthStatus": "available in provident-electron 0.5.0 (published 2026-12-23); Emerald pins ^0.5.0 and enables auth:host-capability in manifests under the canonical service policy snapshot",
+    "hostCapabilityMinVersion": "0.5.0 (provident-electron 0.5.0 published 2026-12-23; auth:host-capability, service-scoped runtime, per-call signed capability, fd3/fd4 + external mutually authenticated control channel)"
+  },
+  "gnosisWire": {
+    "envelope": {
+      "schemaVersion": 1,
+      "idFormat": "opaque-string-v1"
+    },
+    "crud": {
+      "createDocument": "POST /documents",
+      "getDocument": "GET /documents/:id",
+      "updateDocument": "POST /documents/:id/update",
+      "deleteDocument": "DELETE /documents/:id",
+      "publishDocument": "POST /documents/:id/publish",
+      "unpublishDocument": "POST /documents/:id/unpublish",
+      "archiveDocument": "POST /documents/:id/archive",
+      "listDocuments": "GET /documents",
+      "createWiki": "POST /wikis",
+      "getWiki": "GET /wikis/:id",
+      "listWikis": "GET /wikis"
+    },
+    "graphWrites": {
+      "batch": "POST /batch",
+      "createFact": "POST /graph/facts",
+      "updateFact": "POST /graph/facts/:fact_key/update",
+      "deleteFact": "POST /graph/facts/:fact_key/delete"
+    },
+    "reads": {
+      "factList": "GET /wikis/:id/facts",
+      "factGet": "GET /wikis/:id/facts/:fact_key",
+      "nodes": "GET /wikis/:id/nodes",
+      "edges": "GET /wikis/:id/edges",
+      "changes": "GET /changes",
+      "query": "POST /rag/query"
+    },
+    "updateDocumentBody": {
+      "base_revision": "integer",
+      "graph": {
+        "nodes": "Node[]",
+        "edges": "Edge[]"
+      },
+      "title": "string",
+      "tags": "string[]"
+    },
+    "node": {
+      "document_id": "string",
+      "node_id": "string",
+      "kind": "Content|Fact|Reference|Community",
+      "value": "string|null",
+      "fact_key": "string|null",
+      "target": "[documentId,nodeId]|null"
+    },
+    "edge": {
+      "source": "[documentId,nodeId]",
+      "target": "[documentId,nodeId]",
+      "kind": "Link|Embed|Crosslink|DocHead|NextSection|DocEnd|DocChild|Relation|Member",
+      "state": "Fresh|Stale|Resolved|Broken|null",
+      "cross_wiki": "boolean",
+      "relation_type": "string|null"
+    }
+  },
+  "codeGraph": {
+    "schema": "emerald-code-graph/1",
+    "documentTypeTagPrefix": "emerald:doc:",
+    "documentTypes": [
+      "project-manifest",
+      "source-file",
+      "test-run"
+    ],
+    "nodeKinds": [
+      "File",
+      "Block",
+      "Line",
+      "Declaration",
+      "Invocation"
+    ],
+    "blockKinds": [
+      "module",
+      "imports",
+      "class",
+      "function",
+      "method",
+      "interface",
+      "type",
+      "enum",
+      "namespace",
+      "control",
+      "statement",
+      "comment"
+    ],
+    "declarationKinds": [
+      "var",
+      "const",
+      "let",
+      "parameter",
+      "function",
+      "method",
+      "class",
+      "interface",
+      "type",
+      "enum",
+      "import",
+      "export",
+      "namespace"
+    ],
+    "invocationKinds": [
+      "call",
+      "reference",
+      "construction",
+      "assignment",
+      "read",
+      "write",
+      "type-ref",
+      "extends",
+      "implements"
+    ],
+    "relationTypes": [
+      "declares",
+      "references",
+      "calls",
+      "constructs",
+      "assigns",
+      "reads",
+      "writes",
+      "extends",
+      "implements",
+      "imports",
+      "exports",
+      "member-of",
+      "overrides",
+      "tests",
+      "covers",
+      "attributed-to",
+      "attributed-from"
+    ],
+    "structuralEdges": [
+      "DocHead",
+      "DocEnd",
+      "DocChild",
+      "NextSection"
+    ],
+    "referenceEdges": [
+      "Link",
+      "Embed",
+      "Crosslink"
+    ],
+    "nodeIdGrammar": {
+      "file": "f:root",
+      "block": "b:<local-id>",
+      "line": "l:<local-id>",
+      "declaration": "d:<local-id>",
+      "invocation": "i:<local-id>",
+      "symbol": "sym:<local-id>",
+      "localId": "^[1-9][0-9]{0,8}$",
+      "identityRule": "local ids are stable identities assigned monotonically in deterministic source order and preserved by reconciliation with the previous graph; line/column positions live in structured node values, never in ids"
+    },
+    "lineNodeValue": "UTF-8 text of the line without trailing newline characters",
+    "structuredNodeValue": "canonical JSON object string; keys sorted; no duplicate keys; no prototype-polluting keys",
+    "documentSentinels": {
+      "headSource": "[documentId,'ROOT']",
+      "headTarget": "first ordered node",
+      "endSource": "last ordered node",
+      "endTarget": "[documentId,'END']"
+    },
+    "hierarchyRules": [
+      "exactly one file root node per source-file document",
+      "every line belongs to exactly one nearest enclosing block (or the file root when outside all blocks)",
+      "blocks nest recursively by source range; a child block range is contained in its parent and does not overlap a sibling",
+      "declarations and invocations hang from the line node on which their token begins",
+      "every source-file graph has exactly one DocHead and one DocEnd edge",
+      "DocChild encodes the file->block->line->declaration/invocation containment tree",
+      "NextSection encodes document order for root, blocks at each level, and lines",
+      "Relation edges encode deterministic code semantics and point at the target declaration symbol node"
+    ],
+    "gnosisOntology": {
+      "nodeTypes": [
+        "Block",
+        "Line",
+        "Declaration",
+        "Invocation"
+      ],
+      "fileRootBuiltInKind": "Content",
+      "nameGrammar": "^[A-Z][A-Za-z0-9]{0,63}$",
+      "propertyGrammar": "^[a-z][a-z0-9_]{0,62}$",
+      "registryScope": "one per Gnosis engine store (global across wikis)",
+      "reserved": "reserved built-in kind tokens, storage labels, derived-index names, edge kinds, and constraint names live in Gnosis ontology registry (source of truth there, not copied here)",
+      "assignment": "custom types are ontology annotations via POST /ontology/instances; never written into graph Node.kind or Edge.kind; base graph kind remains Content",
+      "declareOrder": [
+        "POST /ontology/types",
+        "POST /ontology/properties",
+        "POST /ontology/constraints",
+        "POST /ontology/instances"
+      ]
+    }
+  },
+  "ids": {
+    "correlation": "^[A-Za-z0-9._:-]{8,128}$",
+    "request": "^[A-Za-z0-9._:-]{8,128}$",
+    "project": "^prj-[a-z0-9][a-z0-9-]{2,63}$",
+    "symbol": "^sym:[1-9][0-9]{0,8}$",
+    "node": "^(f:root|[bldi]:[1-9][0-9]{0,8})$",
+    "review": "^rev-[a-f0-9]{16,64}$"
+  },
+  "providerPorts": [
+    {
+      "port": "CodeStorePort",
+      "provider": "gnosis-store",
+      "operations": [
+        "openProject",
+        "getProject",
+        "listProjects",
+        "listFiles",
+        "getFileDocument",
+        "getFileDocuments",
+        "readDocumentNode",
+        "createSourceDocument",
+        "deleteSourceDocument",
+        "commitFile",
+        "commitBatch",
+        "subscribeChanges",
+        "query",
+        "readFacts",
+        "createFact",
+        "writeDerivedDocument",
+        "readDerivedDocuments",
+        "approveNewSourceDocument",
+        "approveStagedBatch",
+        "approvePendingFact"
+      ]
+    },
+    {
+      "port": "CodeGraphPort",
+      "provider": "code-graph",
+      "operations": [
+        "parseFile",
+        "validateGraph",
+        "compileExport",
+        "buildSymbolIndex",
+        "encodeGnosisGraph",
+        "decodeGnosisGraph"
+      ]
+    },
+    {
+      "port": "ProjectFsPort",
+      "provider": "code-graph",
+      "operations": [
+        "scanImportRoot",
+        "readImportFile"
+      ],
+      "writeAccess": "none"
+    },
+    {
+      "port": "EmbeddingPort",
+      "provider": "ai-tooling",
+      "operations": [
+        "embed"
+      ]
+    },
+    {
+      "port": "AttributionPort",
+      "provider": "ai-tooling",
+      "operations": [
+        "proposeAttributions",
+        "search"
+      ]
+    },
+    {
+      "port": "TestRunnerPort",
+      "provider": "test-instrumentation",
+      "operations": [
+        "runTests",
+        "collectLineTrace"
+      ]
+    },
+    {
+      "port": "ToolCatalogPort",
+      "provider": "mcp-contract",
+      "operations": [
+        "declare",
+        "validate",
+        "invoke"
+      ]
+    },
+    {
+      "port": "CodeExportPort",
+      "provider": "code-graph",
+      "operations": [
+        "compileExport"
+      ]
+    }
+  ],
+  "toolCatalog": [
+    {
+      "name": "emerald.capabilities",
+      "group": "read",
+      "mutates": false,
+      "uiAction": null,
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.project.open",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "open-project",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.project.list",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "list-projects",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.file.read_graph",
+      "group": "read",
+      "mutates": false,
+      "uiAction": null,
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.file.read_source",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "open-file",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.file.import",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "import-file",
+      "minAiTier": null,
+      "reviewGated": true
+    },
+    {
+      "name": "emerald.file.save",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "save-file",
+      "minAiTier": null,
+      "reviewGated": true
+    },
+    {
+      "name": "emerald.file.export",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "export-file",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.symbol.find",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "find-symbol",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.refactor.preview",
+      "group": "emerald-refactor",
+      "mutates": false,
+      "uiAction": "preview-refactor",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.refactor.apply",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "apply-refactor",
+      "minAiTier": null,
+      "reviewGated": true
+    },
+    {
+      "name": "emerald.search.semantic",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "semantic-search",
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.attribution.query",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "query-attribution",
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.attribution.propose",
+      "group": "emerald-intelligence",
+      "mutates": true,
+      "uiAction": "propose-attribution",
+      "minAiTier": "non-code",
+      "reviewGated": true
+    },
+    {
+      "name": "emerald.fact.compile",
+      "group": "emerald-intelligence",
+      "mutates": true,
+      "uiAction": "compile-fact",
+      "minAiTier": "non-code",
+      "reviewGated": true
+    },
+    {
+      "name": "emerald.tests.run",
+      "group": "emerald-tests",
+      "mutates": true,
+      "uiAction": "run-tests",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.tests.latest",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "show-test-metrics",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.review.approve",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-approve",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.review.revise",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-revise",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.review.reject",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-reject",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.review.bulk",
+      "group": "emerald-review",
+      "mutates": true,
+      "uiAction": "review-bulk",
+      "minAiTier": null,
+      "reviewGated": false
+    }
+  ],
+  "events": [
+    "emerald.project.changed",
+    "emerald.file.changed",
+    "emerald.refactor.applied",
+    "emerald.attribution.updated",
+    "emerald.tests.completed",
+    "emerald.search.openFile",
+    "emerald.review.staged",
+    "emerald.review.approved",
+    "emerald.review.rejected",
+    "emerald.review.revise",
+    "emerald.review.comment",
+    "emerald.review.stageRequest",
+    "emerald.review.stageReply"
+  ],
+  "serviceLifecycle": {
+    "declaredBy": "each module that calls the gnosis service",
+    "command": "operator-approved gnosis-server binary or adapter",
+    "readyProbe": "GET /engine/status",
+    "authTokenSource": "spawn stdout handshake line",
+    "tokenLogged": false
+  },
+  "aiTiers": {
+    "order": [
+      "none",
+      "non-generative",
+      "non-code",
+      "full"
+    ],
+    "tiers": [
+      {
+        "id": "none",
+        "label": "None",
+        "allows": "no LLM, embedding, or decision models; AI/embedding search tools unavailable"
+      },
+      {
+        "id": "non-generative",
+        "label": "Non-generative",
+        "allows": "embedding and decision models only; semantic search and decision-scored attribution; no generative LLM functions"
+      },
+      {
+        "id": "non-code",
+        "label": "Non-code",
+        "allows": "adds LLM fact creation, cross-linking, attribution proposals and other LLM tools that do not alter visible or compiled code"
+      },
+      {
+        "id": "full",
+        "label": "Full",
+        "allows": "adds LLM-generated comment/code edit proposals in user space, applied only through explicit normal editor/refactor tools and gates"
+      }
+    ]
+  },
+  "reviewPolicy": {
+    "setting": "reviewRequired",
+    "configuredBy": "operator/workspace AI permission settings (never tool args)",
+    "appliesToOrigins": [
+      "llm",
+      "mcp"
+    ],
+    "gatedTools": [
+      "emerald.file.save",
+      "emerald.file.import",
+      "emerald.refactor.apply",
+      "emerald.attribution.propose",
+      "emerald.fact.compile"
+    ],
+    "actions": [
+      "approve",
+      "revise",
+      "reject"
+    ],
+    "silentWithoutComment": [
+      "approve",
+      "reject"
+    ],
+    "alwaysNotifyAgent": [
+      "revise"
+    ],
+    "commentLoggedAsEvent": true,
+    "commentReturnedToAgent": true,
+    "noAuthorityMutationBeforeApprove": true,
+    "queuePane": {
+      "id": "pane-emerald-review",
+      "lists": "unreviewed staged changes (LLM-driven and MCP-driven under Review Required), origin-labeled",
+      "bulkActions": [
+        "approve-all",
+        "reject-all",
+        "revise-all"
+      ],
+      "bulkComment": "optional shared comment per bulk action",
+      "bulkApproveAtomicity": "group by project into atomic batches; stale/conflict leaves items unchanged and listed",
+      "emptyState": "named empty state, no silent blank",
+      "filters": [
+        "agent",
+        "tool",
+        "subdirectory",
+        "origin",
+        "targetDocument",
+        "status",
+        "timeRange",
+        "metadataSearch"
+      ],
+      "filterSemantics": {
+        "combine": "AND",
+        "chips": true,
+        "matchCount": true,
+        "searchScope": "review metadata only; never source text"
+      },
+      "bulkScope": {
+        "appliesTo": "currently active filtered result set only",
+        "requestCarries": [
+          "filter",
+          "reviewIdSnapshot",
+          "expectedCount"
+        ],
+        "hiddenItemsIncluded": false,
+        "changedSetRefusal": "ConflictError",
+        "zeroMatches": "bulk buttons disabled, no action sent",
+        "snapshotRevalidation": "any snapshot item not pending/matching -> ConflictError, zero mutation, refresh list",
+        "approvalAtomicity": "whole snapshot revalidated first; then project groups in deterministic order; group conflict leaves that group unchanged/listed and stops further groups; already committed groups reported",
+        "staleFilterRule": "pending->stale transition changes matching set; snapshot revalidation catches it",
+        "orderingKey": "projectId asc, reviewId asc"
+      },
+      "filterNodes": {
+        "agent": "emerald-review-filter-agent",
+        "tool": "emerald-review-filter-tool",
+        "subdirectory": "emerald-review-filter-subdir",
+        "origin": "emerald-review-filter-origin",
+        "targetDocument": "emerald-review-filter-target",
+        "status": "emerald-review-filter-status",
+        "timeRange": "emerald-review-filter-time",
+        "metadataSearch": "emerald-review-filter-search",
+        "chips": "emerald-review-filter-chips"
+      }
+    },
+    "designStatus": "component-design-applied",
+    "events": [
+      "emerald.review.staged",
+      "emerald.review.approved",
+      "emerald.review.rejected",
+      "emerald.review.revise",
+      "emerald.review.comment",
+      "emerald.review.stageRequest",
+      "emerald.review.stageReply"
+    ],
+    "reviewActions": {
+      "tools": [
+        "emerald.review.approve",
+        "emerald.review.revise",
+        "emerald.review.reject",
+        "emerald.review.bulk"
+      ],
+      "group": "emerald-review",
+      "allowedTransports": [
+        "window"
+      ],
+      "allowedRoles": [
+        "admin"
+      ],
+      "mcpExposed": false,
+      "selfApprovalDenied": true,
+      "refusal": "NotAuthorized",
+      "authorityNote": "foundation role admin + window origin + live sessionId; operator is Emerald authority label derived from human admin, not a signed foundation role"
+    },
+    "commentPolicy": {
+      "maxCharsKey": "MAX_REVIEW_COMMENT_CHARS",
+      "logEvent": "emerald.review.comment",
+      "loggedRedacted": true,
+      "agentFeedbackIntactWithinBound": true,
+      "metadataSearchAllowList": [
+        "reviewId",
+        "origin",
+        "agent",
+        "tool",
+        "documentId",
+        "path",
+        "status",
+        "createdAt"
+      ]
+    },
+    "pendingStore": {
+      "owner": "editor-ui",
+      "kind": "in-memory review store (non-authoritative)",
+      "limits": [
+        "MAX_PENDING_REVIEWS",
+        "MAX_PENDING_REVIEW_AGE_MS",
+        "MAX_REVIEW_COMMENT_CHARS"
+      ],
+      "reviewIdPattern": "^rev-[a-f0-9]{16,64}$",
+      "expiryRequired": true,
+      "queueFullRefusal": "OversizeInput",
+      "expiryLifecycle": {
+        "transition": "pending -> stale",
+        "candidateCleared": true,
+        "tombstoneRetainedUntil": "pruning/withdraw",
+        "pendingFilterExcludesStale": true,
+        "lateActionRefusal": "ConflictError"
+      }
+    },
+    "changeOrigin": {
+      "type": "llm|mcp|human",
+      "source": "trusted ToolInvocation/ToolGate/ToolContext metadata, never args",
+      "neverFromArgs": true
+    },
+    "noPriorState": {
+      "supported": true,
+      "stagingCreatesAuthority": false,
+      "approveUsesAtomicImport": "gnosis-store project-locked create+commit+manifest; reject/revise deletes nothing"
+    },
+    "stagedRefactor": {
+      "holdsCandidateGraphsInPendingReview": true,
+      "previewConsumedAtStage": true,
+      "approvalRevalidatesBaseRevisionAndHashes": true,
+      "expiryBoundToReview": true
+    },
+    "stagingTransport": "event-bus (correlated request/reply)",
+    "approvalCommitter": "editor-ui review action handler -> gnosis-store approveStagedBatch (sole staged approval path; RC registers no committer)",
+    "reviewEventTypes": {
+      "stageRequest": "emerald.review.stageRequest",
+      "stageReply": "emerald.review.stageReply"
+    },
+    "runtimeEnabledField": "enabled (optional operator snapshot boolean; absent = enabled)"
+  },
+  "hostCapability": {
+    "mode": "host-capability",
+    "declarationPath": "capabilities.services[].auth",
+    "manifestRequestMember": "capabilities.services[].capability",
+    "manifestRequestSchema": "{audience:string 1..128, scope:string 1..128, keyIdRef:string 1..128} closed object; only these three fields; no allowedModules or policyDigest; extra fields refused UnknownField/SchemaMismatch",
+    "mutuallyExclusiveWith": [
+      "capture",
+      "auth.secretRef"
+    ],
+    "conflictPolicy": "admission refuses conflicting credential sources (ApprovalRequired/SchemaMismatch); no precedence",
+    "policySchema": {
+      "audience": "string 1..128",
+      "scope": "string 1..128",
+      "allowedModules": "array of module names matching ^[a-z][a-z0-9-]{0,63}$, 1..MAX_POLICY_MODULES entries, sorted unique",
+      "keyIdRef": "stable key-ring id string 1..128 (NOT an individual capability kid); rotating kids within the ring does not require re-approval, changing ring/keyIdRef requires re-approval"
+    },
+    "policyDigestInput": "sha256_hex(UTF8(canonicalJsonStringify({audience,scope,allowedModules:sortedUnique(allowedModules),keyIdRef})))",
+    "operatorApproval": "operator-approved policy snapshot stored outside module manifest (operator settings/vault); manifest capability member requests only {audience,scope,keyIdRef}; digest mismatch -> ApprovalRequired",
+    "invocationHandle": {
+      "boundTo": "active module/tool invocation",
+      "delivery": "additive second handler argument (args, invocation); never mutable ctx; module passes invocation on service request",
+      "registerConsumption": "host registers handle per invocation start and consumes/discards at handler settle; retain/serialize/replay/cross-module denied",
+      "retainAfterSettle": false,
+      "replay": false,
+      "crossModuleUse": false,
+      "expiresWithSession": true,
+      "requiredForCapabilityMode": true,
+      "missingHandle": "host refusal",
+      "nonSessionCallers": "listener/delivery or client-half ctx.call without a window-session handle cannot obtain a handle and is refused by host"
+    },
+    "modeAliases": [],
+    "refusalBoundary": [
+      {
+        "stage": "manifest admission conflicting capture/vault auth",
+        "foundation": "service-config-malformed|service-lifecycle-malformed|state approval-required|door service-approval-required",
+        "emerald": "ApprovalRequired (conflict) / SchemaMismatch (malformed token/mode)"
+      },
+      {
+        "stage": "module name nonconforming to capability grammar",
+        "foundation": "service-config-malformed|service-lifecycle-malformed",
+        "emerald": "SchemaMismatch"
+      },
+      {
+        "stage": "manifest capability request malformed or extra fields",
+        "foundation": "service-config-malformed|service-lifecycle-malformed",
+        "emerald": "SchemaMismatch / UnknownField"
+      },
+      {
+        "stage": "policy approval missing/mismatched/stale module or supervisor snapshot",
+        "foundation": "service-approval-required|state approval-required",
+        "emerald": "ApprovalRequired"
+      },
+      {
+        "stage": "bridge request invalid/expired/mismatched capability claims",
+        "foundation": "401 unauthenticated",
+        "emerald": "Unauthenticated"
+      },
+      {
+        "stage": "controlAuth/replay/unauth control message",
+        "foundation": "401 unauthenticated",
+        "emerald": "Unauthenticated"
+      },
+      {
+        "stage": "control policyUpdate invalid digest/policy",
+        "foundation": "service-approval-required|state approval-required",
+        "emerald": "ApprovalRequired with zero key/revocation state change"
+      }
+    ],
+    "controlBootstrapKeyStorage": "<userData>/provident-services.json capabilityPolicies._control.<service>.controlPublicKeys[] admin-only; never capture/auth.secretRef",
+    "policyScope": "service",
+    "moduleNameConformity": "capability mode requires module names to match ^[a-z][a-z0-9-]{0,63}$ at admission; nonconforming foundation module names cannot enable host-capability (SchemaMismatch/ApprovalRequired); canonical grammar is not widened",
+    "moduleManifestRequest": "module manifest service declaration carries the policy request as the closed member capability:{audience,scope,keyIdRef} (only those three fields); the supervisor request carries the same three fields only; either compares equal to those fields of the single service snapshot capabilityPolicies.services[service]; module membership is checked against snapshot allowedModules; no per-module snapshot copies are stored; any duplicate/mismatched request or supervisor reference refused ApprovalRequired; an extra field inside capability (e.g. allowedModules or policyDigest) or extra manifest policy fields refused UnknownField/SchemaMismatch",
+    "serviceRuntime": {
+      "scope": "service-scoped runtime: one process, one control connection, one key ring per service (e.g. one gnosis bridge)",
+      "moduleClients": "per-module clients reference-counted against the single service runtime; per-module supervisors must not spawn four bridges or open four control connections",
+      "teardown": "service runtime/control connection stays alive while any module client references it; last release closes process/connection/key ring",
+      "moduleView": "modules use ctx.service().state() (module view); operator window.provident.services.status() (foundation 0.4.1) exists for operator status; there is no ctx.service().status(); authState() is not used"
+    },
+    "admissionScope": "module-name conformity ^[a-z][a-z0-9-]{0,63}$ applies only to modules that declare/enable an auth:host-capability service; a module declaring no capability service is not narrowed by capability mode",
+    "statusApi": {
+      "moduleView": "ctx.service().state()",
+      "operatorView": "window.provident.services.status() (foundation 0.4.1)",
+      "forbidden": "ctx.service().status(); authState()",
+      "mapping": "401 -> Unauthenticated; unreachable/timeout/not-ready -> EngineUnavailable"
+    }
+  },
+  "authorshipMapping": [
+    {
+      "kind": "agent",
+      "roles": [],
+      "effectiveRole": "*",
+      "transport": "stdio|http",
+      "authorship": "Agent",
+      "mutationAllowed": true,
+      "guestReadOnly": false
+    },
+    {
+      "kind": "human",
+      "roles": [
+        "admin"
+      ],
+      "effectiveRole": "admin",
+      "transport": "stdio|window|http",
+      "authorship": "Operator",
+      "mutationAllowed": true,
+      "guestReadOnly": false
+    },
+    {
+      "kind": "human",
+      "roles": [
+        "user"
+      ],
+      "effectiveRole": "user",
+      "transport": "http|window",
+      "authorship": "User",
+      "mutationAllowed": true,
+      "guestReadOnly": false
+    },
+    {
+      "kind": "human",
+      "roles": [
+        "guest"
+      ],
+      "effectiveRole": "guest",
+      "transport": "http|window",
+      "authorship": "User",
+      "mutationAllowed": false,
+      "guestReadOnly": true
+    }
+  ],
+  "serviceAuthorization": {
+    "service": "gnosis",
+    "policyOwner": "operator-approved Emerald service policy",
+    "allowedModules": [
+      "emerald-editor",
+      "emerald-refactor",
+      "emerald-intelligence",
+      "emerald-tests"
+    ],
+    "moduleOperations": {
+      "emerald-editor": [
+        "openProject",
+        "getProject",
+        "listProjects",
+        "listFiles",
+        "getFileDocument",
+        "getFileDocuments",
+        "readDocumentNode",
+        "createSourceDocument",
+        "deleteSourceDocument",
+        "commitFile",
+        "commitBatch",
+        "approveNewSourceDocument",
+        "approveStagedBatch",
+        "approvePendingFact",
+        "subscribeChanges",
+        "readFacts"
+      ],
+      "emerald-refactor": [
+        "getProject",
+        "listFiles",
+        "getFileDocument",
+        "getFileDocuments",
+        "readDocumentNode",
+        "commitBatch",
+        "subscribeChanges"
+      ],
+      "emerald-intelligence": [
+        "getProject",
+        "listFiles",
+        "getFileDocument",
+        "getFileDocuments",
+        "readDocumentNode",
+        "query",
+        "readFacts",
+        "createFact",
+        "subscribeChanges"
+      ],
+      "emerald-tests": [
+        "getProject",
+        "listFiles",
+        "getFileDocument",
+        "writeDerivedDocument",
+        "readDerivedDocuments",
+        "subscribeChanges"
+      ]
+    },
+    "routeRestrictions": {
+      "reviewApprovalOperations": {
+        "operations": [
+          "approveNewSourceDocument",
+          "approveStagedBatch",
+          "approvePendingFact"
+        ],
+        "modules": [
+          "emerald-editor"
+        ],
+        "roles": [
+          "admin"
+        ],
+        "transports": [
+          "window"
+        ],
+        "mcpExposed": false,
+        "selfApprovalDenied": true,
+        "origin": "window",
+        "note": "foundation role admin + window origin + live sessionId; operator is Emerald authority label derived from human admin, not a signed foundation role"
+      }
+    },
+    "mutatingOperations": [
+      "openProject",
+      "createSourceDocument",
+      "deleteSourceDocument",
+      "commitFile",
+      "commitBatch",
+      "approveNewSourceDocument",
+      "approveStagedBatch",
+      "approvePendingFact",
+      "createFact",
+      "writeDerivedDocument"
+    ],
+    "readOnlyOperations": [
+      "getProject",
+      "listProjects",
+      "listFiles",
+      "getFileDocument",
+      "getFileDocuments",
+      "readDocumentNode",
+      "subscribeChanges",
+      "query",
+      "readFacts",
+      "readDerivedDocuments"
+    ],
+    "guestPolicy": "guest allowed only readOnlyOperations; any mutatingOperations call refused at tool gate and bridge"
+  },
+  "controlChannel": {
+    "authenticated": true,
+    "bootstrapAuth": "operator-provisioned host control credential/key delivered out-of-band before service start; all messages authenticated; unauthenticated -> Unauthenticated fail closed",
+    "messages": [
+      "provisionKey",
+      "overlapKey",
+      "retireKey",
+      "revoke",
+      "policyUpdate",
+      "controlAuth"
+    ],
+    "ordering": "monotonic sequence number per host control session; bridge acks seq; duplicate seq idempotent; out-of-order/gap -> resync required; reconnect re-sends full key/revocation snapshot",
+    "revocationRetention": "through max capability expiry (MAX_CAPABILITY_TTL_MS + MAX_CLOCK_SKEW_MS)",
+    "channelUnavailable": "bridge fails closed Unauthenticated; host fails closed/refuses activation; no unauthenticated fallback",
+    "messageSchemas": {
+      "provisionKey": [
+        "seq",
+        "op",
+        "kid",
+        "alg",
+        "publicKey",
+        "notBefore",
+        "notAfter?"
+      ],
+      "overlapKey": [
+        "seq",
+        "op",
+        "kid",
+        "overlapUntil"
+      ],
+      "retireKey": [
+        "seq",
+        "op",
+        "kid"
+      ],
+      "revoke": [
+        "seq",
+        "op",
+        "subject",
+        "at",
+        "retainUntil",
+        "reason?"
+      ],
+      "policyUpdate": [
+        "seq",
+        "op",
+        "policyDigest",
+        "audience",
+        "scope",
+        "allowedModules",
+        "keyIdRef"
+      ],
+      "controlAuth": [
+        "seq",
+        "op",
+        "capability"
+      ]
+    },
+    "encoding": {
+      "publicKey": "PEM SPKI Ed25519",
+      "timestamps": "ISO-8601 UTC string",
+      "seq": "positive integer starting at 1 per authenticated host control connection; monotonic; overflow/restart/new connection -> controlAuth handshake resets seq and host resends full snapshot",
+      "ack": "{seq, applied:boolean, error?: canonical refusal name}",
+      "duplicateSameSeq": "idempotent ack if op/body identical; differing op/body -> InvalidArgument, no state change",
+      "reconnect": "controlAuth + full key/revocation snapshot; gap/out-of-order -> resync required",
+      "bridgeIdentityHello": "external arm controlHello includes bridgeKid + bridgeSignature; signature input is UTF-8 \"provident-control-hello.<service>.<connNonce>\" signed Ed25519 base64url-no-pad; bridgePublicKeys[] operator-provisioned in capabilityPolicies._control.<service>"
+    },
+    "cacheOverflowPolicy": "fail closed: never evict unexpired revocation/jti entries; on MAX_REVOCATION_ENTRIES or MAX_JTI_CACHE_ENTRIES exhaustion bridge refuses capability validation Unauthenticated and new control updates OversizeInput until entries expire; redacted log",
+    "controlValidationOrder": [
+      "size check BEFORE JSON parse: raw control message UTF-8 byte length <= MAX_CONTROL_MESSAGE_BYTES (exact limit accepted, +1 rejected); excess -> OversizeInput zero key/revocation state change redacted log",
+      "parse closed canonical JSON message; unknown/malformed/duplicate keys -> UnknownField/InvalidArgument/SchemaMismatch; duplicate seq same body idempotent, differing body -> InvalidArgument",
+      "if seq==1/controlAuth: validate controlCapability per contracts.controlChannel.controlAuthCapability.validationOrder before ANY key/revocation state change; failure -> Unauthenticated zero state change and connection closed",
+      "seq monotonic positive integer starting 1 per authenticated connection; gap/out-of-order -> resync required (Unavailable/resync), zero state change",
+      "op-specific schema/bounds validation; apply idempotently; ack {seq, applied:true} or {seq, applied:false, error: canonical refusal}",
+      "revision/key/revocation state change only after full validation succeeds; failure leaves state unchanged"
+    ],
+    "controlAuthCapability": {
+      "profile": "separate closed control capability schema (Option B); not a module capability; never accepted on module/bridge routes",
+      "headerClosed": [
+        "alg",
+        "kid"
+      ],
+      "payloadClosed": [
+        "v",
+        "typ",
+        "aud",
+        "scope",
+        "sub",
+        "connNonce",
+        "iat",
+        "exp",
+        "jti",
+        "kid"
+      ],
+      "claims": {
+        "v": "exact integer 1",
+        "typ": "control",
+        "aud": "provident-control",
+        "scope": "service-control",
+        "sub": "host",
+        "connNonce": "32 lowercase hex chars, equals bridge-issued one-time connection nonce",
+        "iat": "integer Unix epoch milliseconds",
+        "exp": "integer Unix epoch milliseconds",
+        "jti": "32 lowercase hex chars 128-bit random single-use",
+        "kid": "control key id, equals header.kid"
+      },
+      "signingInput": "base64url_no_pad(UTF8(canonicalJson(header))) + \".\" + base64url_no_pad(UTF8(canonicalJson(payload)))",
+      "signature": "Ed25519 over UTF8(signingInput) using operator-provisioned control key[kid]",
+      "validationOrder": [
+        "size: raw control capability token UTF-8 byte length <= MAX_CAPABILITY_TOKEN_BYTES before decode/parse -> Unauthenticated zero state change",
+        "parse closed canonical header/payload (reject malformed/duplicate/unknown keys/unknown types/lone surrogates)",
+        "alg==Ed25519; v==1; typ==control",
+        "header.kid==payload.kid and control key exists in operator-provisioned control key set, active, not retired",
+        "verify Ed25519 control signature over exact signingInput",
+        "aud==provident-control; scope==service-control; sub==host",
+        "connNonce equals current connection one-time nonce (new connection requires new bridge-issued nonce; captured token cannot be replayed on another connection)",
+        "iat/exp integer Unix epoch ms; 0 < exp-iat <= MAX_CAPABILITY_TTL_MS; exp > now; iat <= now + MAX_CLOCK_SKEW_MS",
+        "jti 32 lowercase hex single-use; jti replay cache rejects reuse across connections until exp; MAX_JTI_CACHE_ENTRIES overflow -> Unauthenticated fail closed",
+        "any failure -> Unauthenticated, close connection, zero key/revocation state change, redacted log without capability"
+      ],
+      "connectionBinding": "bridge issues fresh 32-hex connNonce per control connection in controlHello; controlAuth capability must carry exact connNonce; one successful controlAuth per connection; replay across connections rejected by connNonce mismatch and jti cache",
+      "handshake": [
+        "bridge->host controlHello {connNonce} (bounded)",
+        "host->bridge controlAuth {seq:1, capability}",
+        "bridge validates capability; failure closes connection Unauthenticated zero state change",
+        "on success bridge acks {seq:1, applied:true}; host re-sends full key/revocation snapshot with increasing seq; bridge acks each",
+        "reconnect repeats new connNonce + new controlAuth; no snapshot reuse across connections"
+      ],
+      "bootstrapKeyStorage": "operator-provisioned control public key record in <userData>/provident-services.json capabilityPolicies._control.<service>.controlPublicKeys[]; control private key only in operator OS keystore/vault; bridge loads public keys at start/restart",
+      "keyRotation": "operator settings adds new control kid (overlap), host sends provisionKey/overlapKey/retireKey over authenticated channel for service keys; control bootstrap key rotation via operator settings update with overlap window and bridge restart/reload; unknown/retired/overlap-ended control kid -> Unauthenticated",
+      "ack": "{seq:number, applied:boolean, error?: canonical refusal name}"
+    },
+    "sizeLimitEnforcement": {
+      "controlMessageBytesKey": "MAX_CONTROL_MESSAGE_BYTES",
+      "measuredOn": "raw control message JSON UTF-8 bytes",
+      "boundary": "exactly MAX_CONTROL_MESSAGE_BYTES accepted; +1 byte refused",
+      "order": "before JSON parse",
+      "refusal": "OversizeInput zero key/revocation state change redacted log"
+    },
+    "transport": {
+      "spawnedBridge": "dedicated OS-private spawned pipe pair separate from logs: host->bridge fd3 JSON-line frames, bridge->host fd4 ack frames; bridge reads fd3/writes fd4; stdout/stderr remain log-only pipes (no control/log interleaving)",
+      "mutualAuth": "bridge->host controlHello {connNonce} over fd4; host->bridge controlAuth capability over fd3; host trusts pipe endpoint because child pipes are OS-private spawned descriptors; bridge validates host controlAuth capability per canonical controlAuthCapability validationOrder; neither side accepts unauthenticated frames",
+      "restart": "new bridge spawn -> new pipe pair + new connNonce + new controlAuth + host resends full key/revocation snapshot; old descriptors closed; replay on old/new connection rejected by connNonce/jti cache",
+      "externalService": "operator-configured external bridge uses controlEndpoint loopback socket with mutual auth: bridge opens controlHello {connNonce, bridgeKid, bridgeSignature} where bridgeSignature is Ed25519 over UTF-8 provident-control-hello.<service>.<connNonce> base64url-no-pad using operator-provisioned bridgePublicKeys[] identity; host verifies bridge key and answers controlAuth capability bound to that nonce; unauthenticated listener/impostor refused Unauthenticated",
+      "logInterleaving": "control frames never multiplexed with stdout/stderr logs; logs redact control capability/key material"
+    },
+    "handshake": [
+      "bridge->host controlHello {connNonce} (external arm also {bridgeKid, bridgeSignature})",
+      "host->bridge controlAuth {seq:1, capability} bound to connNonce",
+      "bridge validates capability (and host validates bridge identity on external arm); failure closes connection Unauthenticated zero state change",
+      "on success bridge acks {seq:1, applied:true}; host re-sends full snapshot with increasing seq; bridge acks each",
+      "reconnect repeats new connNonce + new controlAuth; no snapshot reuse across connections"
+    ]
+  },
+  "capabilityValidation": {
+    "signingInput": "base64url_no_pad(UTF8(canonicalJson(header))) + \".\" + base64url_no_pad(UTF8(canonicalJson(payload)))",
+    "canonicalJson": "sorted keys, compact separators, UTF-8, no duplicate keys, no lone surrogates, no non-finite numbers",
+    "base64url": "RFC 4648 base64url without padding",
+    "headerClosed": [
+      "alg",
+      "kid"
+    ],
+    "alg": "Ed25519",
+    "payloadClosed": [
+      "v",
+      "aud",
+      "scope",
+      "sub",
+      "module",
+      "roles",
+      "kind",
+      "transport",
+      "sessionId",
+      "iat",
+      "exp",
+      "jti",
+      "kid"
+    ],
+    "kidEquality": "header.kid == payload.kid",
+    "unknownOrDuplicateClaims": "refuse Unauthenticated",
+    "correlationId": "X-Provident-Correlation audit-only, not signed, never identity authority",
+    "validationOrder": [
+      "size check BEFORE base64url decode or JSON parse: raw token string UTF-8 byte length (excluding header name and \"Bearer \" prefix) <= MAX_CAPABILITY_TOKEN_BYTES (exact limit accepted, +1 rejected); excess -> Unauthenticated zero engine/state call redacted log",
+      "parse canonical JSON header/payload (reject malformed/duplicate/unknown keys/unknown types/lone surrogates)",
+      "alg == Ed25519; v == 1; closed enums roles/kind/transport valid; roles array unique closed subset with agent empty / human non-empty; module matches ^[a-z][a-z0-9-]{0,63}$",
+      "header.kid == payload.kid and key exists/provisioned/not retired/overlap not ended",
+      "verify Ed25519 signature over exact signingInput",
+      "aud/scope match operator-approved policy snapshot/digest and keyIdRef ring matches approved policy",
+      "module claim equals X-Provident-Module header AND is in serviceAuthorization allowlist/policy",
+      "route role/transport restrictions from serviceAuthorization; derive effectiveRole by precedence admin>user>guest",
+      "principal/roles/kind/transport/session claims map via canonical authorshipMapping/mapAuthorship; guest read-only",
+      "time predicates: iat/exp are integer Unix epoch milliseconds; 0 < exp - iat <= MAX_CAPABILITY_TTL_MS; exp > now (strict, no exp skew grace); iat <= now + MAX_CLOCK_SKEW_MS (future iat bounded <=30s; old iat accepted until exp, never rejected as skew)",
+      "jti format 32 lowercase hex 128-bit random unique; replay/revocation check; revocation retained >= MAX_CAPABILITY_TTL_MS+MAX_CLOCK_SKEW_MS",
+      "cache bounds: MAX_JTI_CACHE_ENTRIES/MAX_REVOCATION_ENTRIES overflow -> fail closed Unauthenticated",
+      "invoke; any failure -> Unauthenticated zero engine call/mutation redacted log no retry"
+    ],
+    "claimTypes": {
+      "iat": "integer Unix epoch milliseconds",
+      "exp": "integer Unix epoch milliseconds",
+      "jti": "32 lowercase hex chars (128-bit random), unique per host issuance session",
+      "aud": "string 1..128",
+      "scope": "string 1..128",
+      "sub": "string 1..128 opaque foundation-stable principal id; not a session id; no secrets; never displayed",
+      "module": "^[a-z][a-z0-9-]{0,63}$; capability mode requires conformity at admission",
+      "roles": "array of unique strings from closed set {admin,user,guest}, 1..3 entries for human, empty for agent; precedence admin>user>guest; operator is not a foundation role; effectiveRole derived by precedence",
+      "kind": "human|agent",
+      "transport": "stdio|http|window (trusted delivery origin; window is an origin value, not a network transport; distinct from ChangeOrigin llm/mcp/human)",
+      "sessionId": "live foundation session id 1..128 chars matching ^[A-Za-z0-9._:-]{1,128}$; required for window review authority; bound to active session and revoked with it; omitted for non-session http/agent calls; distinct from sub",
+      "maxTokenBytesKey": "MAX_CAPABILITY_TOKEN_BYTES"
+    },
+    "effectiveValidityMs": "MAX_CAPABILITY_TTL_MS + MAX_CLOCK_SKEW_MS (330000 ms) maximum from observation when future iat skew is used; exp > now strict with no exp grace; old iat accepted until exp",
+    "timePredicates": {
+      "types": "iat and exp integer Unix epoch milliseconds",
+      "lifetimeLower": "exp - iat > 0",
+      "lifetimeUpper": "exp - iat <= MAX_CAPABILITY_TTL_MS",
+      "expiry": "exp > now (strict; no exp skew grace)",
+      "futureIatSkew": "iat <= now + MAX_CLOCK_SKEW_MS",
+      "oldIat": "accepted until exp; abs(now-iat) past is NOT a skew failure",
+      "effectiveMaxValidityFromObservationMs": 330000,
+      "effectiveMaxDerivation": "iat may be <= now+30000ms and exp-iat <= 300000ms, so exp-now <= 330000ms accepted explicitly while exp>now"
+    },
+    "sizeLimitEnforcement": {
+      "tokenBytesKey": "MAX_CAPABILITY_TOKEN_BYTES",
+      "measuredOn": "raw capability token string UTF-8 bytes only, excluding Authorization header name and \"Bearer \" prefix",
+      "boundary": "exactly MAX_CAPABILITY_TOKEN_BYTES accepted; +1 byte refused",
+      "order": "before base64url decode, JSON parse, or signature verification",
+      "refusal": "Unauthenticated zero engine/state call redacted log"
+    },
+    "sharedTestVectors": {
+      "purpose": "single published fixed vector for header/payload canonical JSON, base64url, signing input, Ed25519 signature bytes, token, and policy digest; both foundation and Emerald consumer tests MUST verify the same bytes",
+      "header": {
+        "alg": "Ed25519",
+        "kid": "kid-vector-1"
+      },
+      "payload": {
+        "v": 1,
+        "aud": "emerald-gnosis",
+        "scope": "emerald-store:gnosis",
+        "sub": "principal-vector-1",
+        "module": "emerald-editor",
+        "roles": [
+          "admin"
+        ],
+        "kind": "human",
+        "transport": "window",
+        "sessionId": "session-vector-1",
+        "iat": 1767225600000,
+        "exp": 1767225900000,
+        "jti": "0123456789abcdef0123456789abcdef",
+        "kid": "kid-vector-1"
+      },
+      "headerCanonicalJson": "{\"alg\":\"Ed25519\",\"kid\":\"kid-vector-1\"}",
+      "payloadCanonicalJson": "{\"aud\":\"emerald-gnosis\",\"exp\":1767225900000,\"iat\":1767225600000,\"jti\":\"0123456789abcdef0123456789abcdef\",\"kid\":\"kid-vector-1\",\"kind\":\"human\",\"module\":\"emerald-editor\",\"roles\":[\"admin\"],\"scope\":\"emerald-store:gnosis\",\"sessionId\":\"session-vector-1\",\"sub\":\"principal-vector-1\",\"transport\":\"window\",\"v\":1}",
+      "headerBase64url": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoia2lkLXZlY3Rvci0xIn0",
+      "payloadBase64url": "eyJhdWQiOiJlbWVyYWxkLWdub3NpcyIsImV4cCI6MTc2NzIyNTkwMDAwMCwiaWF0IjoxNzY3MjI1NjAwMDAwLCJqdGkiOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiIsImtpZCI6ImtpZC12ZWN0b3ItMSIsImtpbmQiOiJodW1hbiIsIm1vZHVsZSI6ImVtZXJhbGQtZWRpdG9yIiwicm9sZXMiOlsiYWRtaW4iXSwic2NvcGUiOiJlbWVyYWxkLXN0b3JlOmdub3NpcyIsInNlc3Npb25JZCI6InNlc3Npb24tdmVjdG9yLTEiLCJzdWIiOiJwcmluY2lwYWwtdmVjdG9yLTEiLCJ0cmFuc3BvcnQiOiJ3aW5kb3ciLCJ2IjoxfQ",
+      "signingInput": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoia2lkLXZlY3Rvci0xIn0.eyJhdWQiOiJlbWVyYWxkLWdub3NpcyIsImV4cCI6MTc2NzIyNTkwMDAwMCwiaWF0IjoxNzY3MjI1NjAwMDAwLCJqdGkiOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiIsImtpZCI6ImtpZC12ZWN0b3ItMSIsImtpbmQiOiJodW1hbiIsIm1vZHVsZSI6ImVtZXJhbGQtZWRpdG9yIiwicm9sZXMiOlsiYWRtaW4iXSwic2NvcGUiOiJlbWVyYWxkLXN0b3JlOmdub3NpcyIsInNlc3Npb25JZCI6InNlc3Npb24tdmVjdG9yLTEiLCJzdWIiOiJwcmluY2lwYWwtdmVjdG9yLTEiLCJ0cmFuc3BvcnQiOiJ3aW5kb3ciLCJ2IjoxfQ",
+      "signatureBase64url": "Jyh9IjvYbUE81kdA6GgEY-S8MZGYGqubHFdlgH9nDaqpkEk_YT_h7fb9h9sqvLN8DdWjZgqrYk_pNci1-sMwBA",
+      "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoia2lkLXZlY3Rvci0xIn0.eyJhdWQiOiJlbWVyYWxkLWdub3NpcyIsImV4cCI6MTc2NzIyNTkwMDAwMCwiaWF0IjoxNzY3MjI1NjAwMDAwLCJqdGkiOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiIsImtpZCI6ImtpZC12ZWN0b3ItMSIsImtpbmQiOiJodW1hbiIsIm1vZHVsZSI6ImVtZXJhbGQtZWRpdG9yIiwicm9sZXMiOlsiYWRtaW4iXSwic2NvcGUiOiJlbWVyYWxkLXN0b3JlOmdub3NpcyIsInNlc3Npb25JZCI6InNlc3Npb24tdmVjdG9yLTEiLCJzdWIiOiJwcmluY2lwYWwtdmVjdG9yLTEiLCJ0cmFuc3BvcnQiOiJ3aW5kb3ciLCJ2IjoxfQ.Jyh9IjvYbUE81kdA6GgEY-S8MZGYGqubHFdlgH9nDaqpkEk_YT_h7fb9h9sqvLN8DdWjZgqrYk_pNci1-sMwBA",
+      "verificationPublicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAPlhCJJP3E/y2+J6ygo/CyOqbMm9q8nsqcUoX2YrA/X8=\n-----END PUBLIC KEY-----\n",
+      "verificationPublicKeySpkiDerBase64url": "MCowBQYDK2VwAyEAPlhCJJP3E_y2-J6ygo_CyOqbMm9q8nsqcUoX2YrA_X8",
+      "policy": {
+        "audience": "emerald-gnosis",
+        "scope": "emerald-store:gnosis",
+        "allowedModules": [
+          "emerald-editor",
+          "emerald-intelligence",
+          "emerald-refactor",
+          "emerald-tests"
+        ],
+        "keyIdRef": "ring-vector-1"
+      },
+      "policyCanonicalJson": "{\"allowedModules\":[\"emerald-editor\",\"emerald-intelligence\",\"emerald-refactor\",\"emerald-tests\"],\"audience\":\"emerald-gnosis\",\"keyIdRef\":\"ring-vector-1\",\"scope\":\"emerald-store:gnosis\"}",
+      "policyDigest": "26e4f6b2fe14ead412790b5554ca152490b457adae6f835e686b80ab0475229e",
+      "note": "verification key only is canonical; fixture private key is test-only and never stored in canonical"
+    }
+  },
+  "authorshipMappingPolicy": {
+    "sourceOfTruth": "this table only",
+    "signedRoles": "foundation role set: unique array subset of admin,user,guest; admin is Emerald Operator authority label only when kind=human and trusted origin/transport is window/stdio/http per row; operator is NOT a foundation signed role",
+    "precedence": "effectiveRole = first present of admin > user > guest for human; agent rows have roles: [] and kind=agent maps to Agent (effectiveRole \"*\" is kind sentinel, roles array non-empty for agent is refused)",
+    "omittedCombination": "tool gate returns NotAuthorized before handler; bridge returns Unauthenticated; omitted combinations are denied",
+    "duplicatedProseAllowed": false
+  },
+  "operatorCapabilityPolicy": {
+    "storage": "<userData>/provident-services.json additive key capabilityPolicies.services[service] (single operator-approved service policy snapshot outside module manifest; no per-module snapshot copies)",
+    "policyScope": "per-service; wire policyUpdate is per-service and carries the single service policy; each module manifest declares capability:{audience,scope,keyIdRef} (closed member) and its supervisor request carries the same three fields only, matching those fields of the single service snapshot and listed in allowedModules; no per-module snapshot copies; duplicate/mismatched module requests or supervisor references refused ApprovalRequired",
+    "recordSchema": {
+      "audience": "string",
+      "scope": "string",
+      "allowedModules": "string[] sorted unique",
+      "keyIdRef": "stable ring id",
+      "policyDigest": "sha256 lowercase hex over canonical digest input",
+      "approvedAt": "ISO-8601 UTC",
+      "approvedBy": "admin principal id"
+    },
+    "writeAuthority": "admin foundation isolated settings panel/IPC capability-policy section only (audience/scope/allowlist/keyIdRef/digest + Approve; key id/state visible); no MCP tool; modules cannot write/approve",
+    "comparison": "manifest capability member {audience,scope,keyIdRef} and supervisor request fields {audience,scope,keyIdRef} must equal those three fields of the single service snapshot; module must appear in snapshot allowedModules; policyDigest is recomputed from the service snapshot {audience,scope,allowedModules sortedUnique,keyIdRef} and compared to snapshot.policyDigest; no per-module copies stored; extra fields inside capability or extra manifest policy fields (allowedModules/policyDigest) refused; any duplicate/missing/mismatched request or supervisor reference -> ApprovalRequired (digest-only insufficient)",
+    "noLifecycleReload": "host reads service snapshot atomically at activation and before each service request for non-lifecycle services; malformed/missing/stale/change while active -> ApprovalRequired fail closed until re-approved/reloaded",
+    "fieldBounds": "audience/scope/keyIdRef 1..128; allowedModules sorted unique 1..MAX_POLICY_MODULES; module grammar ^[a-z][a-z0-9-]{0,63}$; duplicated/reordered arrays normalized before digest compare",
+    "reasons": [
+      "policy-missing",
+      "policy-digest",
+      "module-not-allowed",
+      "policy-mismatch",
+      "control-key",
+      "control-endpoint"
+    ]
+  },
+  "authorshipMappingPrecedence": [
+    "admin",
+    "user",
+    "guest"
+  ],
+  "keyTiers": {
+    "controlKeys": {
+      "provisioning": "operator-provisioned public keys in operator settings (<userData>/provident-services.json capabilityPolicies._control.<service>.controlPublicKeys[]); control private key held only in operator OS keystore/vault, never settings/manifests/logs",
+      "rotation": "operator settings update + bridge restart/reload with documented overlap; unknown/retired control kid -> Unauthenticated",
+      "audit": "approvedBy/approvedAt in operator record plus structured control key lifecycle log (kid/op/seq, no key material)"
+    },
+    "capabilityKeys": {
+      "provisioning": "host generates/holds signing private key host-only in memory/OS keystore; public key provisioned live over authenticated control channel provisionKey/overlapKey/retireKey",
+      "rotation": "live over control channel within same stable keyIdRef ring; no operator re-approval required for kid rotation inside ring",
+      "privateKeyStore": "host-only memory/OS keystore; never in provident-services.json, module manifest, logs, renderer, bridge (bridge holds public keys only)",
+      "audit": "structured key lifecycle event kid/op/seq/result only, redacted, no private/public key material logged"
+    },
+    "policyBinding": "policyDigest hashes stable keyIdRef ring id, not individual kid; kernel: rotating capability kids in ring does not change digest; changing keyIdRef/ring or policy fields requires operator re-approval ApprovalRequired"
+  }
+}

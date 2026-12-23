@@ -1,0 +1,347 @@
+{
+  "schema": "emerald-canonical-refusals/1",
+  "refusals": [
+    {
+      "name": "InvalidArgument",
+      "class": "input",
+      "logLevel": "warn",
+      "trigger": "argument has wrong shape, type, or disallowed value"
+    },
+    {
+      "name": "MissingField",
+      "class": "input",
+      "logLevel": "warn",
+      "trigger": "required field is absent"
+    },
+    {
+      "name": "UnknownField",
+      "class": "input",
+      "logLevel": "warn",
+      "trigger": "closed input object carries an unrecognized key"
+    },
+    {
+      "name": "ValueOutOfRange",
+      "class": "input",
+      "logLevel": "warn",
+      "trigger": "numeric or enum value lies outside the canonical bounds"
+    },
+    {
+      "name": "OversizeInput",
+      "class": "limit",
+      "logLevel": "warn",
+      "trigger": "input exceeds a canonical size, count, depth, or byte limit"
+    },
+    {
+      "name": "PathInvalid",
+      "class": "input",
+      "logLevel": "warn",
+      "trigger": "project-relative path is malformed, absolute, has traversal segments, or contains NUL"
+    },
+    {
+      "name": "PathOutsideProject",
+      "class": "authority",
+      "logLevel": "warn",
+      "trigger": "resolved path escapes the declared project root"
+    },
+    {
+      "name": "UnsupportedLanguage",
+      "class": "input",
+      "logLevel": "warn",
+      "trigger": "file language has no registered parser adapter"
+    },
+    {
+      "name": "ParseFailed",
+      "class": "input",
+      "logLevel": "warn",
+      "trigger": "source cannot be parsed into the code graph"
+    },
+    {
+      "name": "ParseTimeout",
+      "class": "limit",
+      "logLevel": "warn",
+      "trigger": "parser exceeded the canonical parse budget"
+    },
+    {
+      "name": "GraphInvalid",
+      "class": "contract",
+      "logLevel": "error",
+      "trigger": "graph violates emerald-code-graph/1 structure or sentinel rules"
+    },
+    {
+      "name": "GraphTooLarge",
+      "class": "limit",
+      "logLevel": "warn",
+      "trigger": "graph exceeds node, edge, depth, or payload limits"
+    },
+    {
+      "name": "SymbolNotFound",
+      "class": "state",
+      "logLevel": "info",
+      "trigger": "symbol lookup found no matching declaration"
+    },
+    {
+      "name": "AmbiguousSymbol",
+      "class": "state",
+      "logLevel": "warn",
+      "trigger": "symbol reference matches more than one declaration"
+    },
+    {
+      "name": "CascadePlanInvalid",
+      "class": "input",
+      "logLevel": "warn",
+      "trigger": "refactor plan is malformed, unsupported, or would produce an invalid graph"
+    },
+    {
+      "name": "CascadePlanStale",
+      "class": "conflict",
+      "logLevel": "warn",
+      "trigger": "plan base revisions or graph hashes no longer match the committed state"
+    },
+    {
+      "name": "CascadePreviewRequired",
+      "class": "state",
+      "logLevel": "warn",
+      "trigger": "apply was requested without a matching preview token"
+    },
+    {
+      "name": "CascadeLimitExceeded",
+      "class": "limit",
+      "logLevel": "warn",
+      "trigger": "cascade exceeds file, edit, operation, or payload limits"
+    },
+    {
+      "name": "NoChanges",
+      "class": "state",
+      "logLevel": "info",
+      "trigger": "edit or import was a no-op against the committed graph"
+    },
+    {
+      "name": "UnsupportedEdit",
+      "class": "input",
+      "logLevel": "warn",
+      "trigger": "edit operation is not supported at the addressed node or language"
+    },
+    {
+      "name": "ExportFailed",
+      "class": "state",
+      "logLevel": "error",
+      "trigger": "compiled export could not be produced from a valid graph"
+    },
+    {
+      "name": "ExportMismatch",
+      "class": "contract",
+      "logLevel": "error",
+      "trigger": "committed graph hash and compiled export hash do not match the save receipt"
+    },
+    {
+      "name": "ConflictError",
+      "class": "conflict",
+      "logLevel": "warn",
+      "trigger": "Gnosis rejected a stale base revision or precondition"
+    },
+    {
+      "name": "UnresolvedReference",
+      "class": "contract",
+      "logLevel": "warn",
+      "trigger": "graph contains or would contain a broken or stale reference"
+    },
+    {
+      "name": "SchemaMismatch",
+      "class": "contract",
+      "logLevel": "error",
+      "trigger": "code graph or wire schema version is unsupported"
+    },
+    {
+      "name": "EngineUnavailable",
+      "class": "availability",
+      "logLevel": "error",
+      "trigger": "Gnosis service is not ready or unreachable"
+    },
+    {
+      "name": "EngineError",
+      "class": "availability",
+      "logLevel": "error",
+      "trigger": "Gnosis returned a malformed or unexpected answer"
+    },
+    {
+      "name": "DocumentNotFound",
+      "class": "state",
+      "logLevel": "info",
+      "trigger": "Gnosis document does not exist"
+    },
+    {
+      "name": "WikiNotFound",
+      "class": "state",
+      "logLevel": "info",
+      "trigger": "Gnosis wiki does not exist"
+    },
+    {
+      "name": "ValidationError",
+      "class": "input",
+      "logLevel": "warn",
+      "trigger": "Gnosis rejected a value at its boundary"
+    },
+    {
+      "name": "InvalidState",
+      "class": "state",
+      "logLevel": "warn",
+      "trigger": "operation is illegal in the current document or workflow state"
+    },
+    {
+      "name": "DocumentInUse",
+      "class": "state",
+      "logLevel": "warn",
+      "trigger": "deletion refused because another document holds a live reference"
+    },
+    {
+      "name": "ApprovalRequired",
+      "class": "authority",
+      "logLevel": "warn",
+      "trigger": "operator-approved capability policy snapshot/digest missing, mismatched, malformed, or stale; conflicting capture/vault auth mode; control policyUpdate digest/policy invalid"
+    },
+    {
+      "name": "Unauthenticated",
+      "class": "authority",
+      "logLevel": "warn",
+      "trigger": "service bearer/host capability absent, malformed, wrong signature/aud/scope/module/header mismatch, role/transport/claim invalid, expired/skewed/replayed/revoked, cache overflow, or control channel/auth unavailable"
+    },
+    {
+      "name": "AiTierDenied",
+      "class": "authority",
+      "logLevel": "warn",
+      "trigger": "AI operation requires a higher configured AI permission tier"
+    },
+    {
+      "name": "NotAuthorized",
+      "class": "authority",
+      "logLevel": "warn",
+      "trigger": "caller lacks the required role or granted tool group"
+    },
+    {
+      "name": "app-namespace-claimed",
+      "class": "authority",
+      "logLevel": "warn",
+      "trigger": "foundation module declaration refused because a public tool leaf is already claimed"
+    },
+    {
+      "name": "SessionRequired",
+      "class": "authority",
+      "logLevel": "warn",
+      "trigger": "operation requires an authenticated operator session"
+    },
+    {
+      "name": "ToolNotFound",
+      "class": "state",
+      "logLevel": "info",
+      "trigger": "no registered tool matches the requested name"
+    },
+    {
+      "name": "ToolGroupDisabled",
+      "class": "authority",
+      "logLevel": "warn",
+      "trigger": "tool is absent because its group is not granted"
+    },
+    {
+      "name": "ProjectNotFound",
+      "class": "state",
+      "logLevel": "info",
+      "trigger": "project manifest or Gnosis wiki does not exist"
+    },
+    {
+      "name": "FileNotFound",
+      "class": "state",
+      "logLevel": "info",
+      "trigger": "file graph or import source does not exist"
+    },
+    {
+      "name": "FileAlreadyExists",
+      "class": "state",
+      "logLevel": "warn",
+      "trigger": "import target path is already present in the project"
+    },
+    {
+      "name": "FileTooLarge",
+      "class": "limit",
+      "logLevel": "warn",
+      "trigger": "single source file exceeds the canonical byte or line limit"
+    },
+    {
+      "name": "TooManyFiles",
+      "class": "limit",
+      "logLevel": "warn",
+      "trigger": "project or cascade exceeds the canonical file count"
+    },
+    {
+      "name": "BufferConflict",
+      "class": "conflict",
+      "logLevel": "warn",
+      "trigger": "unsaved buffer no longer matches the base revision it was opened from"
+    },
+    {
+      "name": "DocumentEdited",
+      "class": "state",
+      "logLevel": "warn",
+      "trigger": "document changed after a command read it and before it was applied"
+    },
+    {
+      "name": "ProviderUnavailable",
+      "class": "availability",
+      "logLevel": "warn",
+      "trigger": "optional local embedding, attribution, or test provider is absent or unreachable"
+    },
+    {
+      "name": "ProviderError",
+      "class": "availability",
+      "logLevel": "error",
+      "trigger": "optional provider returned malformed or untrustworthy output"
+    },
+    {
+      "name": "AttributionInvalid",
+      "class": "contract",
+      "logLevel": "warn",
+      "trigger": "attribution candidate has no citation, invalid score, or unknown target"
+    },
+    {
+      "name": "SearchQueryInvalid",
+      "class": "input",
+      "logLevel": "warn",
+      "trigger": "semantic search query is empty, malformed, or over the query limit"
+    },
+    {
+      "name": "CoverageDataInvalid",
+      "class": "contract",
+      "logLevel": "warn",
+      "trigger": "test execution trace is malformed, negative, or refers to an unknown test or line"
+    },
+    {
+      "name": "TestRunNotFound",
+      "class": "state",
+      "logLevel": "info",
+      "trigger": "no stored test-run record matches the request"
+    },
+    {
+      "name": "ReadOnlyProject",
+      "class": "authority",
+      "logLevel": "warn",
+      "trigger": "project is opened read-only or the caller has read role only"
+    },
+    {
+      "name": "RateLimited",
+      "class": "limit",
+      "logLevel": "warn",
+      "trigger": "operation budget for the caller or session is exhausted"
+    },
+    {
+      "name": "OperationUnsupported",
+      "class": "state",
+      "logLevel": "warn",
+      "trigger": "feature is unavailable for the selected language, provider, or deployment"
+    },
+    {
+      "name": "InternalError",
+      "class": "internal",
+      "logLevel": "error",
+      "trigger": "unexpected internal failure; never exposes stack traces or raw paths to callers"
+    }
+  ]
+}

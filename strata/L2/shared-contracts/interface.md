@@ -1,0 +1,559 @@
+# Shared Contracts — Interface
+
+- **Subdivision:** `shared-contracts` · **Prefix:** `SC` · **Status:** DRAFT.
+- **Purpose:** one pure, dependency-free contract boundary for Emerald types, validation, structured refusals/logging, canonical limits/IDs, AI tier gating, review staging/action/filter contracts, transport context, and provider ports. No persistence, UI, parser, or provider implementation lives here.
+- **Ruled decisions applied:** `Ruled decision D-04` (per-file Gnosis documents and ontology annotations), `Ruled decision D-07` (export compiler and Gnosis rejected export request), `Ruled decision D-09` (four AI permission tiers and `AiTierDenied`), `Ruled decision D-10` (distinct `emerald-tests` module), `Ruled decision D-12` (TypeScript/JavaScript first plus separate language adapter modules), `Ruled decision D-17` (host capability and bridge fail-closed; FR-FOUNDATION-01), `Ruled decision D-18` (transport context outside business args), `Ruled decision D-19` (Review Required staging, comments, pane filters/bulk scope), `Ruled decision D-20` (review actions restricted to authenticated window admin (Emerald Operator authority) human sessions), `Ruled decision D-21` (Option A trusted invocation context: opaque `InvocationHandle` + per-call signed capability), `Ruled decision D-22` (Option A authenticated host→bridge control channel for key rotation/revocation + short-lived per-call capabilities), `Ruled decision D-23` (Option B event-bus correlated review staging; no review provider port), `Ruled decision D-24` (Option A `editor-ui` review handler as sole staged approver via `gnosis-store.approveStagedBatch`; `refactor-cascade` registers no committer).
+
+## 1. Provides
+
+- Core result/refusal types: `Outcome<T>`, `Refusal`, `ValidationIssue`, `CorrelationContext`, `TransportContext`, and D-21 `InvocationHandle`/`ServiceRequestOptions`/`CapabilityClaims` plus D-22 `BridgeControlMessage`.
+- Structured log record shape and redaction helper used at every boundary, including deterministic path-shape masking and structured detail whitelisting.
+- Pure validators: closed objects, strings, ids, project-relative paths, bounded arrays/JSON payloads, canonical JSON serialization (reject prototype-polluting keys, duplicate keys, lone surrogates, non-finite numbers).
+- AI permission tier model and gate helper (`AiTier`, canonical ascending order, `requireAiTier` -> `AiTierDenied`) matching canonical `aiTiers` and `toolCatalog[].minAiTier`.
+- Review Required contract types and pure validators: `ChangeOrigin` (`llm`/`mcp`/`human`), `PendingReview` (`priorState: 'existing' | 'absent'`; stale tombstone lifecycle), unified `ReviewTarget`/`ReviewHighlightRange`/`ReviewHighlight`, `ReviewStageResult`, `ReviewStageRequest`/`ReviewStageReply` for canonical event-bus staging events `emerald.review.stageRequest`/`emerald.review.stageReply`, `PendingReviewStatus`, `ReviewFilter`, `ReviewBulkSnapshot` (bulk ordering `projectId asc, reviewId asc`), `ReviewAction`/`ReviewBulkAction`/`ReviewComment`, `ReviewAgentFeedback`, `ReviewPolicy`, canonical `ReviewEventName` and `ReviewStageEventName` values, review comment redaction/feedback helper (`redactReviewCommentForLog`, `buildReviewAgentFeedback`), stage request/reply/result validators, and D-20 review action authority helper (`requireReviewActionAuthority`). Pending review storage itself is owned by `editor-ui` and is non-authoritative; no review-storage/staging provider port exists (D-23).
+- Graph/wire contract types that keep base Gnosis node kinds (`Content`) distinct from capital-first ontology annotation types (`Block`, `Line`, `Declaration`, `Invocation`), and the D-07 `CompiledExport` result shape (`text`, `sha256`, `lineCount`, `revision`).
+- Provider port interfaces consumed by modules: `CodeStorePort`, `CodeGraphPort`, `ProjectFsPort`, `EmbeddingPort`, `AttributionPort`, `TestRunnerPort`, `ToolCatalogPort`, plus `ClockPort`, `IdPort`, `IdKind`/`IdSequence` including the `review` kind; every operation listed in canonical `providerPorts` is present on its port. `CodeStorePort.approveStagedBatch` is the sole staged-approval commit path (D-24); no review provider port is added to the canonical provider-port set.
+- Canonical reference loaders/types generated from `strata/canonical/*.json` (runtime copies are compile-time constants; docs generator is the prose view).
+
+## 2. Consumes
+
+Only `strata/canonical/*.json` as the single source for refusal names, limits, AI tiers, tool names, layout ids, faults, and attack vectors. It consumes no sibling implementation.
+
+## 3. Public surface (planned types)
+
+```ts
+export type Outcome<T> =
+  | { ok: true; value: T }
+  | { ok: false; refusal: Refusal }
+
+export interface Refusal {
+  name: RefusalName                 // canonical refusal name
+  subject?: string                  // bounded id/hash, never raw secret/source
+  field?: string                    // JSON pointer or field name
+  detail?: string                   // redacted, <= MAX_LOG_DETAIL_CHARS
+  correlationId: string
+}
+
+export interface LogRecord {
+  level: 'debug' | 'info' | 'warn' | 'error'
+  subsystem: SubsystemName
+  event: string
+  operation: string
+  refusal?: RefusalName
+  correlationId: string
+  requestId?: string
+  actor?: string                    // principal id, never token
+  subject?: string
+  field?: string
+  detail?: string                   // redacted
+  at: string                        // ISO-8601 UTC from ClockPort
+}
+
+export type IdKind = 'document' | 'project' | 'correlation' | 'request' | 'preview' | 'review'
+export const ID_KINDS: readonly IdKind[]          // includes 'review' (D-19/D-20)
+export interface ClockPort { now(): string }
+export interface IdPort { mint(kind: IdKind): string }
+export interface IdSequence {                     // deterministic per-kind fixture queues; includes review
+  readonly document: readonly string[]
+  readonly project: readonly string[]
+  readonly correlation: readonly string[]
+  readonly request: readonly string[]
+  readonly preview: readonly string[]
+  readonly review: readonly string[]
+}
+
+export type AiTier = 'none' | 'non-generative' | 'non-code' | 'full'
+export const AI_TIER_ORDER: readonly AiTier[]                 // none < non-generative < non-code < full
+export function validateAiTier(value: unknown, ctx: CorrelationContext): Outcome<AiTier>
+export function requireAiTier(configured: unknown, required: AiTier | null | undefined, ctx: CorrelationContext): Outcome<true>
+
+export type Authorship = 'Agent' | 'Operator' | 'User'
+// Canonical single table (source: canonical contracts.authorshipMapping; no duplicated prose):
+// roles is foundation role set {admin,user,guest}; precedence admin>user>guest; operator is NOT a signed foundation role
+// agent/[]/stdio|http->Agent (kind=agent; roles empty; non-empty roles refused; mutation allowed)
+// human/admin/stdio|window|http->Operator (mutation allowed)
+// human/user/http|window->User (mutation allowed)
+// human/guest/http|window->User (read-only; guest mutation refused)
+// omitted combination -> tool gate NotAuthorized / bridge Unauthenticated
+export function mapAuthorship(principal: { kind: 'human' | 'agent'; roles: readonly string[]; transport: string }): Outcome<Authorship>
+
+export type ChangeOrigin = 'llm' | 'mcp' | 'human'
+export function validateChangeOrigin(value: unknown, ctx: CorrelationContext): Outcome<ChangeOrigin>
+export function shouldStageForReview(policy: ReviewPolicy, origin: ChangeOrigin, tool: string): Outcome<boolean>
+
+export type PendingReviewStatus = 'pending' | 'approved' | 'rejected' | 'revise-requested' | 'stale'
+export type ReviewAction = 'approve' | 'revise' | 'reject'
+export type ReviewBulkAction = 'approve-all' | 'reject-all' | 'revise-all'
+export type ReviewFilterField = 'agent' | 'tool' | 'subdirectory' | 'origin' | 'targetDocument' | 'status' | 'timeRange' | 'metadataSearch'
+export type ReviewMetadataField = 'reviewId' | 'origin' | 'agent' | 'tool' | 'documentId' | 'path' | 'status' | 'createdAt'
+export type ReviewEventName =
+  | 'emerald.review.staged'
+  | 'emerald.review.approved'
+  | 'emerald.review.rejected'
+  | 'emerald.review.revise'
+  | 'emerald.review.comment'
+export const REVIEW_EVENT_NAMES: readonly ReviewEventName[]
+export type ReviewStageEventName =
+  | 'emerald.review.stageRequest'
+  | 'emerald.review.stageReply'
+export const REVIEW_STAGE_EVENT_NAMES: readonly ReviewStageEventName[]
+
+export interface ReviewHighlightRange {
+  startLine: number
+  endLine: number
+}
+export interface ReviewHighlight {  // unified highlight shape for stage results and UI overlay
+  documentId: string
+  path?: string
+  ranges: ReviewHighlightRange[]
+}
+export interface ReviewTarget {
+  documentId: string
+  path?: string
+  baseRevision: number
+  graphHash: string
+  candidateGraphHash: string
+  highlightRanges: ReviewHighlightRange[]
+  priorState: 'existing' | 'absent'
+}
+export interface ReviewActingAgent {
+  principalId: string
+  transport: string
+  tool: string
+  correlationId: string
+}
+export interface PendingReview {
+  reviewId: string                   // ^rev-[a-f0-9]{16,64}$; minted by IdPort.mint('review'); never an authority token
+  projectId: string                  // validated project context; bulk ordering key with reviewId
+  origin: ChangeOrigin               // llm/mcp gated by Review Required; human only when explicitly routed
+  actingAgent: ReviewActingAgent     // bound from trusted transport/gate context, never args
+  target: ReviewTarget[]
+  candidateChange: unknown | null    // bounded by MAX_GRAPH_PAYLOAD_BYTES; non-authoritative; null on stale tombstone
+  createdAt: string                  // ISO-8601 UTC from ClockPort
+  expiresAt: string                  // required; within MAX_PENDING_REVIEW_AGE_MS of createdAt
+  status: PendingReviewStatus
+}
+export interface ReviewStageResult {
+  status: 'review-required'
+  reviewId: string
+  highlights: ReviewHighlight[]      // derived from target[].highlightRanges; one unified shape for UI/agent
+  targets: ReviewTarget[]
+}
+export interface ReviewStageRequest { // payload of canonical event emerald.review.stageRequest (D-23)
+  projectId: string
+  origin: ChangeOrigin               // llm/mcp gated; human only when explicitly routed by trusted owner
+  actingAgent: ReviewActingAgent     // trusted transport/gate context, never business args
+  target: ReviewTarget[]
+  candidateChange: unknown           // bounded by MAX_GRAPH_PAYLOAD_BYTES; staging never mutates authority
+  createdAt: string                  // ISO-8601 UTC from ClockPort
+  expiresAt: string                  // required; <= createdAt + MAX_PENDING_REVIEW_AGE_MS
+  correlationId: string
+  requestId?: string
+}
+export interface ReviewStageSuccessReply { // payload of canonical event emerald.review.stageReply
+  ok: true
+  status: 'review-required'
+  reviewId: string
+  highlights: ReviewHighlight[]
+  targets: ReviewTarget[]
+  expiresAt: string
+  correlationId: string
+  requestId?: string
+}
+export interface ReviewStageRefusalReply { // correlated refusal reply; zero pending/authority mutation
+  ok: false
+  status: 'refused'
+  refusal: Refusal
+  correlationId: string
+  requestId?: string
+}
+export type ReviewStageReply = ReviewStageSuccessReply | ReviewStageRefusalReply
+export interface ReviewFilter {
+  agent?: string
+  tool?: string
+  subdirectory?: string             // project-relative path prefix via validateProjectPath
+  origin?: ChangeOrigin
+  targetDocument?: string
+  status?: 'pending' | 'stale'
+  timeRange?: { from?: string; to?: string }
+  metadataSearch?: string           // bounded by MAX_SEARCH_QUERY_CHARS; metadata allow-list only, never source text
+}
+export interface ReviewBulkSnapshot {
+  filter: ReviewFilter             // active filter; AND semantics
+  reviewIdSnapshot: string[]       // unique reviewIds matching filter at dispatch; deterministic order
+  expectedCount: number            // must equal reviewIdSnapshot.length
+}
+export interface ReviewComment {
+  reviewId: string
+  action: ReviewAction
+  comment: string                   // redacted log/event copy, masked for secrets/tokens/cookies/capabilities/source bodies, <= MAX_LOG_DETAIL_CHARS
+  actingAgent: ReviewActingAgent
+  target: ReviewTarget[]
+  at: string
+}
+export interface ReviewAgentFeedback {
+  reviewId: string
+  action: ReviewAction
+  comment?: string                  // bounded intact feedback <= MAX_REVIEW_COMMENT_CHARS; absent when no comment
+  retryRequested: boolean           // always true for revise; false for approve/reject with comment
+  target: ReviewTarget[]
+  at: string
+}
+export interface TrustedCallerContext {
+  transport: string                  // D-20: review actions require 'window'
+  roles: readonly string[]           // D-20: foundation role set includes 'admin' (Emerald Operator authority; operator is not a signed foundation role)
+  kind: 'human' | 'agent'            // D-20: review actions require 'human'
+  origin: ChangeOrigin               // D-20: must be 'human' for review actions
+  principal: string                  // authenticated window admin principal (Emerald Operator authority)
+  sessionId?: string                 // live window session; missing -> SessionRequired
+  correlationId: string
+  requestId?: string
+}
+export interface ReviewToolAuthority {
+  tools: readonly ['emerald.review.approve', 'emerald.review.revise', 'emerald.review.reject', 'emerald.review.bulk']
+  group: 'emerald-review'
+  allowedTransports: readonly ['window']
+  allowedRoles: readonly ['admin']
+  mcpExposed: false
+  selfApprovalDenied: true
+  refusal: 'NotAuthorized' | 'SessionRequired'
+}
+export interface ReviewPolicy {
+  setting: 'reviewRequired'
+  configuredBy: string               // operator/workspace AI permission settings, never tool args
+  appliesToOrigins: readonly ['llm', 'mcp']
+  gatedTools: readonly string[]      // canonical mutating code/doc tools marked review-gated
+  actions: readonly ReviewAction[]
+  silentWithoutComment: readonly ReviewAction[]
+  alwaysNotifyAgent: readonly ReviewAction[]
+  commentLoggedAsEvent: true
+  commentReturnedToAgent: true
+  noAuthorityMutationBeforeApprove: true
+  queuePane: {
+    id: 'pane-emerald-review'
+    filters: readonly ReviewFilterField[]
+    filterNodes: Readonly<Record<ReviewFilterField | 'chips', string>> // canonical layout node ids incl targetDocument/timeRange/chips
+    bulkActions: readonly ReviewBulkAction[]
+    filterSemantics: {
+      combine: 'AND'
+      chips: true
+      matchCount: true
+      searchScope: string
+    }
+  }
+  bulkScope: {
+    appliesTo: string
+    requestCarries: readonly ['filter', 'reviewIdSnapshot', 'expectedCount']
+    hiddenItemsIncluded: false
+    changedSetRefusal: 'ConflictError'
+    zeroMatches: string
+    snapshotRevalidation: string
+    approvalAtomicity: string
+    staleFilterRule: string
+    orderingKey: 'projectId asc, reviewId asc'
+  }
+  reviewActions: ReviewToolAuthority
+  commentPolicy: {
+    maxCharsKey: 'MAX_REVIEW_COMMENT_CHARS'
+    logEvent: 'emerald.review.comment'
+    loggedRedacted: true
+    agentFeedbackIntactWithinBound: true
+    metadataSearchAllowList: readonly ReviewMetadataField[]
+  }
+  pendingStore: {
+    owner: 'editor-ui'
+    kind: string
+    limits: readonly ['MAX_PENDING_REVIEWS', 'MAX_PENDING_REVIEW_AGE_MS', 'MAX_REVIEW_COMMENT_CHARS']
+    reviewIdPattern: string
+    expiryRequired: true
+    queueFullRefusal: 'OversizeInput'
+    expiryLifecycle: {
+      transition: 'pending -> stale'
+      candidateCleared: true
+      tombstoneRetainedUntil: 'pruning/withdraw'
+      pendingFilterExcludesStale: true
+      lateActionRefusal: 'ConflictError'
+    }
+  }
+  changeOrigin: { type: ChangeOrigin; source: string; neverFromArgs: true }
+  noPriorState: { supported: true; stagingCreatesAuthority: false; approveUsesAtomicImport: string }
+  stagedRefactor: {
+    holdsCandidateGraphsInPendingReview: true
+    previewConsumedAtStage: true
+    approvalRevalidatesBaseRevisionAndHashes: true
+    expiryBoundToReview: true
+  }
+  stagingTransport: 'event-bus (correlated request/reply)'
+  approvalCommitter: 'editor-ui review action handler -> gnosis-store approveStagedBatch (sole staged approval path; RC registers no committer)'
+  reviewEventTypes: {
+    stageRequest: 'emerald.review.stageRequest'
+    stageReply: 'emerald.review.stageReply'
+  }
+  events: readonly ReviewEventName[]
+  designStatus: string
+  enabled?: boolean                 // runtime operator snapshot; absent = enabled
+}
+export function validateId(kind: IdKind, value: unknown, ctx: CorrelationContext): Outcome<string>
+export function validateReviewId(value: unknown, ctx: CorrelationContext): Outcome<string>
+export function validateReviewTarget(value: unknown, ctx: CorrelationContext): Outcome<ReviewTarget>
+export function validateReviewStageResult(value: unknown, ctx: CorrelationContext): Outcome<ReviewStageResult>
+export function validateReviewStageRequest(value: unknown, ctx: CorrelationContext): Outcome<ReviewStageRequest>
+export function validateReviewStageReply(value: unknown, ctx: CorrelationContext, expected?: { correlationId: string; requestId?: string }): Outcome<ReviewStageReply>
+export function validateReviewComment(value: unknown, ctx: CorrelationContext): Outcome<string | undefined>
+export function validateReviewFilter(value: unknown, ctx: CorrelationContext): Outcome<ReviewFilter>
+export function validateReviewBulkSnapshot(value: unknown, ctx: CorrelationContext): Outcome<ReviewBulkSnapshot>
+export function requireReviewActionAuthority(caller: TrustedCallerContext, action: ReviewAction | ReviewBulkAction, actingAgentPrincipalId?: string): Outcome<true>
+export function redactReviewCommentForLog(comment: string): string
+export function buildReviewAgentFeedback(input: { review: PendingReview; action: ReviewAction; comment?: string; at: string }): Outcome<ReviewAgentFeedback | null>
+export function buildReviewHighlights(targets: ReviewTarget[]): Outcome<ReviewHighlight[]>
+
+export interface TransportContext {
+  principal: string                 // authenticated principal from foundation/mcp gate
+  authorship: Authorship            // derived from signed principal claims via mapAuthorship (D-21)
+  origin: ChangeOrigin              // D-19: trusted transport/proposal lineage; never business args
+  roles: readonly string[]          // foundation role set subset of admin|user|guest; precedence admin>user>guest; operator not signed
+  kind: 'human' | 'agent'
+  transport: string
+  sessionId?: string                // live session id; required for window review authority
+  correlationId: string
+  requestId?: string
+  actor?: string
+}
+export interface CorrelationContext {
+  correlationId: string
+  requestId?: string
+  actor?: string
+}
+export interface InvocationHandle { readonly opaque: unique symbol } // D-21 Option A: foundation-minted per tool/action call from authenticated transport/session/principal/roles/kind/correlation; never renderer-constructed, serialized, or logged
+export interface ServiceRequestOptions { readonly invocation: InvocationHandle } // host mints per-call signed capability + injects auth/module/correlation headers; module never sees token
+export interface CapabilityClaims { // D-21 Option A signed capability payload minted by host from InvocationHandle
+  readonly v: 1
+  readonly aud: string
+  readonly scope: string
+  readonly sub: string
+  readonly module: string
+  readonly roles: readonly string[] // foundation role set subset of admin|user|guest; precedence admin>user>guest; operator not signed
+  readonly kind: 'human' | 'agent'
+  readonly transport: string       // trusted origin axis: stdio|http|window (window is an origin, not a network transport)
+  readonly sessionId?: string       // live foundation session id (1..128), distinct from sub, revoked with session; required for window review authority; omitted for non-session http/agent
+  readonly iat: number              // integer Unix epoch ms; bridge requires iat <= now + 30000 (old iat accepted until exp)
+  readonly exp: number              // integer Unix epoch ms; 0 < exp-iat <= 300000; exp > now strict
+  readonly jti: string
+  readonly kid: string
+}
+export type BridgeControlMessage = // D-22 Option A / FR-FOUNDATION-01 closed control channel (canonical contracts.controlChannel)
+  | { readonly seq: number; readonly op: 'provisionKey'; readonly kid: string; readonly alg: 'Ed25519'; readonly publicKey: string; readonly notBefore: string; readonly notAfter?: string }
+  | { readonly seq: number; readonly op: 'overlapKey'; readonly kid: string; readonly overlapUntil: string }
+  | { readonly seq: number; readonly op: 'retireKey'; readonly kid: string }
+  | { readonly seq: number; readonly op: 'revoke'; readonly subject: { readonly kind: 'principal' | 'session' | 'module' | 'jti'; readonly value: string }; readonly at: string; readonly retainUntil: string; readonly reason?: string }
+  | { readonly seq: number; readonly op: 'policyUpdate'; readonly policyDigest: string; readonly audience: string; readonly scope: string; readonly allowedModules: readonly string[]; readonly keyIdRef: string }
+  | { readonly seq: number; readonly op: 'controlAuth'; readonly capability: string }
+export interface BridgeControlAck { readonly seq: number; readonly applied: boolean; readonly error?: string }
+export interface ControlCapabilityClaims { // separate closed control schema; not a module capability
+  readonly v: 1
+  readonly typ: 'control'
+  readonly aud: 'provident-control'
+  readonly scope: 'service-control'
+  readonly sub: 'host'
+  readonly connNonce: string        // 32 lowercase hex, bridge-issued one-time per connection
+  readonly iat: number
+  readonly exp: number
+  readonly jti: string
+  readonly kid: string
+}
+export interface ToolInvocation {
+  tool: string
+  uiAction?: string
+  args: unknown                              // closed business object; never authority/transport fields
+  invocation: InvocationHandle              // D-21 trusted foundation handle; never a renderer-constructed Principal
+  origin: ChangeOrigin                      // supplied by transport/gate lineage, never inside args
+  correlationId?: string                    // supplied by transport/gate, never inside args
+  requestId?: string
+}
+
+export type GraphNodeKind = 'File' | 'Block' | 'Line' | 'Declaration' | 'Invocation'
+export type OntologyNodeType = 'Block' | 'Line' | 'Declaration' | 'Invocation'
+export type GnosisBaseNodeKind = 'Content' | 'Fact' | 'Reference' | 'Community'
+export interface OntologyAssignment {
+  documentId: string
+  nodeId: string
+  type: OntologyNodeType            // ontology annotation only; never written into node.kind / edge.kind
+}
+export interface CompiledExport {
+  text: string                      // UTF-8 text, deterministic
+  sha256: string                    // SHA-256 over UTF-8 bytes
+  lineCount: number
+  revision: number
+}
+
+export interface CodeStorePort {
+  openProject(input: OpenProjectInput): Promise<Outcome<ProjectHandle>>
+  getProject(input: { projectId: string; correlationId: string }): Promise<Outcome<ProjectHandle>>
+  listProjects(input: { correlationId: string }): Promise<Outcome<ProjectSummary[]>>
+  listFiles(input: ListFilesInput): Promise<Outcome<FileSummary[]>>
+  getFileDocument(input: GetFileInput): Promise<Outcome<FileDocumentView>>
+  getFileDocuments(input: { documentIds: string[]; correlationId: string }): Promise<Outcome<FileDocumentView[]>>
+  readDocumentNode(input: { documentId: string; nodeId?: string; correlationId: string }): Promise<Outcome<DocumentNodeView>>
+  createSourceDocument(input: CreateSourceDocumentInput): Promise<Outcome<{ documentId: string; revision: number; status: 'created' | 'reconciled' }>>
+  deleteSourceDocument(input: { documentId: string; correlationId: string }): Promise<Outcome<true>> // optional compensation for an uncommitted failed-import orphan
+  approveNewSourceDocument(input: ApproveNewSourceDocumentInput): Promise<Outcome<NewSourceDocumentReceipt>>
+  approveStagedBatch(input: ApproveStagedBatchInput): Promise<Outcome<BatchReceipt>>
+  approvePendingFact(input: ApprovePendingFactInput): Promise<Outcome<FactView>>
+  commitFile(input: CommitFileInput): Promise<Outcome<CommitReceipt>>
+  commitBatch(input: CommitBatchInput): Promise<Outcome<BatchReceipt>>
+  subscribeChanges(input: SubscribeInput): Promise<Outcome<ChangeBatch>>
+  query(input: StoreQueryInput): Promise<Outcome<StoreQueryResult>>
+  readFacts(input: { wikiId: string; factKey?: string; prefix?: string; limit?: number; correlationId: string }): Promise<Outcome<FactView[]>>
+  createFact(input: CreateFactInput): Promise<Outcome<FactView>>
+  writeDerivedDocument(input: WriteDerivedDocumentInput): Promise<Outcome<{ documentId: string; revision: number; status: 'created' | 'reconciled'; payloadSha256: string; title: string; tags: string[] }>>
+  readDerivedDocuments(input: ReadDerivedDocumentsInput): Promise<Outcome<{ items: DerivedDocumentView[]; hasMore: boolean }>>
+}
+export interface CodeExportPort {
+  compileExport(input: { documentId: string; schema: 'emerald-code-graph/1'; baseRevision?: number; correlationId: string }): Promise<Outcome<CompiledExport>>
+}
+export interface EmbeddingPort { embed(input: { texts: string[]; correlationId: string }): Promise<Outcome<{ vectors: number[][]; dimension: number; providerId: string }>> }
+export interface AttributionPort {
+  proposeAttributions(input: AttributionProposeInput): Promise<Outcome<AttributionCandidate[]>>
+  search(input: AttributionSearchInput): Promise<Outcome<AttributionCandidate[]>>
+}
+export interface TestRunnerPort {
+  runTests(input: TestRunInput): Promise<Outcome<RawRunResult>>
+  collectLineTrace(input: { runToken: string; correlationId: string }): Promise<Outcome<RawLineTrace>>
+}
+export interface ReviewGateMetadata {
+  readonly policyEnabled: boolean
+  readonly reviewGated: boolean
+  readonly stageRequired: boolean
+  readonly actingAgent: ReviewActingAgent
+}
+export interface ToolContext {
+  readonly principal: string
+  readonly actor: string
+  readonly authorship: Authorship
+  readonly roles: readonly string[] // foundation role set subset of admin|user|guest; precedence admin>user>guest; operator not signed
+  readonly kind: 'human' | 'agent'
+  readonly transport: string       // trusted origin axis: stdio|http|window (window is an origin, not a network transport)
+  readonly sessionId?: string
+  readonly origin: ChangeOrigin     // trusted transport/lineage; never from business args
+  readonly review: ReviewGateMetadata
+  readonly correlationId: string
+  readonly requestId?: string
+  readonly tool: string
+  readonly uiAction?: string
+  readonly at: string
+}
+export interface ToolOutcome<T = unknown> {
+  readonly tool: string
+  readonly data: T
+  readonly mutates: boolean
+  readonly correlationId: string
+  readonly requestId?: string
+  readonly at: string
+}
+export interface ToolGate {
+  readonly tool: string
+  readonly entry: unknown
+  readonly principal: unknown
+  readonly actor: string
+  readonly authorship: Authorship
+  readonly roles: readonly string[] // foundation role set subset of admin|user|guest; precedence admin>user>guest; operator not signed
+  readonly kind: 'human' | 'agent'
+  readonly transport: string       // trusted origin axis: stdio|http|window (window is an origin, not a network transport)
+  readonly sessionId?: string
+  readonly origin: ChangeOrigin     // trusted transport/lineage; never from business args
+  readonly review: ReviewGateMetadata
+  readonly correlationId: string
+  readonly requestId?: string
+  readonly normalizedArgs: Readonly<Record<string, unknown>>
+}
+export interface PrincipalResolver {
+  resolve(handle: InvocationHandle, ctx: { tool: string; uiAction?: string }): Outcome<unknown>
+}
+export interface ToolCatalogPort {
+  declare(input: ModuleToolDeclaration): Outcome<DeclaredModule>
+  validate(input: ToolInvocation): Outcome<ToolGate>
+  invoke(input: ToolInvocation): Promise<Outcome<ToolOutcome>>
+}
+
+export interface CodeGraphPort {
+  parseFile(input: ParseFileInput, deps: ParseDeps): Promise<Outcome<SourceFileGraph>>
+  validateGraph(input: ValidateGraphInput): Outcome<ValidatedGraph>
+  compileExport(input: CompileExportInput): Outcome<CompiledExport>
+  buildSymbolIndex(input: BuildIndexInput): Outcome<SymbolIndex>
+  encodeGnosisGraph(input: EncodeGraphInput): Outcome<GnosisGraphWire>
+  decodeGnosisGraph(input: DecodeGraphInput): Outcome<SourceFileGraph>
+}
+
+export interface ProjectFsPort {
+  scanImportRoot(input: ScanInput, deps?: FsDeps): Promise<Outcome<ImportFileRef[]>>
+  readImportFile(input: ReadImportInput, deps?: FsDeps): Promise<Outcome<ImportFileBytes>>
+}
+```
+
+`CodeGraphPort.buildSymbolIndex` consumes explicit `documentIds` mapping (path -> Gnosis documentId); import declarations carry optional `moduleSpecifier`. `CodeStorePort` methods are implemented by `gnosis-store`; `CodeGraphPort` by `code-graph`; provider ports by their named owners. Ports return `Outcome`; none throws on contract inputs.
+
+### Applied ruling constraints on the surface
+
+- **D-04 (per-file Gnosis documents):** `CodeStorePort` persists one Gnosis document per source file (`emerald:doc:source-file` tag family), one project manifest (`project-manifest`), and derived auxiliary documents (`test-run`; attribution records are Gnosis facts, not derived documents); `writeDerivedDocument`/`readDerivedDocuments` carry derived records. Base graph nodes remain `Content` with line text or structured canonical JSON in `value`; hierarchy uses `DocChild`/`NextSection`; semantics use `Relation.relation_type`. Custom ontology node types `Block`, `Line`, `Declaration`, `Invocation` are capital-first annotations declared through `POST /ontology/types`, `/ontology/properties`, `/ontology/constraints`, then assigned through `POST /ontology/instances` in that order; they are never written into graph `Node.kind` or `Edge.kind`. Node IDs are stable local identities (`f:root`, `b:/l:/d:/i:/sym:` grammar per canonical `codeGraph.nodeIdGrammar`); unresolved/external invocations retain `resolution: 'unresolved' | 'external'` with `target: null` (never a fake `Link`) and project validation raises `UnresolvedReference`.
+- **D-07 (export and Gnosis rejected export request):** `CodeGraphPort.compileExport` returns `CompiledExport` `{ text, sha256, lineCount, revision }` deterministically in Emerald as the interim compiler; the future Gnosis wiki-specific compile spec adopts the same result shape through canonical `CodeExportPort.compileExport` (implemented client-side by `code-graph`); the interim compiler remains `CodeGraphPort.compileExport`, with Emerald's compiler retained as verifier/oracle and no second authority. Export digest mismatch against the save receipt is `ExportMismatch`; missing/corrupt graph compile is `ExportFailed`.
+- **D-09 (AI permission tiers):** `AI_TIER_ORDER` is exactly `none < non-generative < non-code < full`; `requireAiTier` compares against canonical `toolCatalog[].minAiTier` and returns `AiTierDenied` (authority, `warn`) below the required tier. Unknown tier values are `ValueOutOfRange`. No tier bypasses citations, gates, previews, or graph authority, and no tier permits background automatic writes.
+- **D-10 (distinct `emerald-tests` module):** `TestRunnerPort` is consumed by the separate `emerald-tests` foundation module, implementing Option A: constrained OS-sandboxed child-process runner with Node/V8 precise coverage + sampling + reporter hook, deterministic Gnosis snapshot, and validated derived `test-run` document; no source rewriting. Language-specific test instrumentation adapters are separate modules using the same port/trace contract.
+- **D-12 (language adapters):** First language slice is TypeScript/JavaScript. `code-graph` owns schema, codec, export compiler, and `ParserPort`; alternate language adapters are separate foundation modules registering through `ParserPort`, never branches in `code-graph` core. Unknown language maps to `UnsupportedLanguage`.
+- **D-17/D-18/D-21/D-22 (authenticated bridge, transport context, trusted invocation, capability lifecycle):** `InvocationHandle` is an opaque foundation-minted per tool/action value bound from authenticated transport/session/principal/roles/kind/correlation; module handlers receive it and pass `ServiceRequestOptions { invocation }` on service requests; the host mints the per-call signed `CapabilityClaims` (`v`, `aud`, `scope`, `sub`, `module`, `roles`, `kind`, `transport`, `sessionId?`, `iat`, `exp`, `jti`, `kid`) and injects auth/module/correlation headers. The bridge verifies signature/`kid`, `aud`/`scope`, module allowlist, route roles/transport, time predicates `0<exp-iat<=300000`, `exp>now` strict, `iat<=now+30000`, expiry, `jti` replay, and revocation, then derives `Authorship` solely through `mapAuthorship`; the host→bridge control channel is authenticated and carries key distribution/rotation overlap/retirement and principal/session/module/`jti` revocation, with immediate revocation on deactivation/logout (D-22). `TransportContext` (`principal`, `authorship`, `origin`, `roles`, `kind`, `transport`, `sessionId?`, `correlationId`, `requestId?`, `actor?`) is resolved by the trusted gate and never inside business tool `args`; closed business args reject `principal`, `correlationId`, `requestId`, `actor`, `origin`, `actingAgent`, `authority`, `action` as `UnknownField`. Internal port calls carry explicit correlation parameters. Capability-delivery rule (D-21/FR-FOUNDATION-01): the handler receives the opaque `InvocationHandle` as an additive second argument `handler(args, invocation)` (never a mutable `ctx` property); per-call register/consume applies, so a listener/delivery or client-half `ctx.call` without an active window-session handle cannot reach a capability-mode service. Capability policy is one per-service operator snapshot in `<userData>/provident-services.json` `capabilityPolicies.services[service]`, edited/approved only via the isolated foundation settings panel/IPC (no MCP tool); a module manifest declares the closed request member `capability: {audience, scope, keyIdRef}` (supervisor request carries only those three fields; extra capability/manifest policy fields refused `UnknownField`/`SchemaMismatch`); `keyIdRef` is a stable key-ring id so capability-key rotation over the live control channel does not require re-approval. The control channel uses dedicated OS-private spawned pipes (fd3 host->bridge, fd4 bridge->host) with separate stdout/stderr log pipes and bidirectional `controlHello`/`controlAuth` mutual authentication; external services use mutually authenticated loopback sockets. Foundation refusal names map as `service-config-malformed`/`service-lifecycle-malformed` -> `SchemaMismatch`, state `approval-required`/door `service-approval-required` -> `ApprovalRequired`, `401 unauthenticated` -> `Unauthenticated`. Under `provident-electron` `^0.5.0`, bridge routes fail closed `Unauthenticated` on missing/invalid capability or unavailable control channel with zero engine call/mutation and no connect/adopt fallback; body/args `caller`/`actor`/`authorship` overrides are `UnknownField`; capability/principal headers never enter args, logs, rendered output, or store records.
+- **D-19 (Review Required) and D-20 (review action authority):** `reviewRequired` is an operator/workspace AI permission setting independent of `AiTier`; it gates `llm`/`mcp` origins on canonical `reviewPolicy.gatedTools` (`emerald.file.save`, `emerald.file.import`, `emerald.refactor.apply`, `emerald.attribution.propose`, `emerald.fact.compile`) by staging a non-authoritative `PendingReview` with `reviewId` (`^rev-[a-f0-9]{16,64}$` from `IdPort.mint('review')`/`IdSequence.review`), `projectId`, `priorState: 'existing' | 'absent'`, unified `ReviewTarget`/`ReviewHighlight` shapes, required `expiresAt` within `MAX_PENDING_REVIEW_AGE_MS`, bounded candidate payload (`MAX_GRAPH_PAYLOAD_BYTES`), pending count cap `MAX_PENDING_REVIEWS` (full queue -> `OversizeInput`), and comment cap `MAX_REVIEW_COMMENT_CHARS`. No authority is mutated before Approve; Reject/Revise for priorState `absent` deletes nothing because staging never creates authority. Expiry/approval conflict transitions `pending -> stale`, clears `candidateChange` (`null`), retains a bounded metadata tombstone until pruning/withdraw, excludes stale from the default pending filter, and refuses late actions `ConflictError` with zero authority mutation (D-24/`reviewPolicy.pendingStore.expiryLifecycle`). `ChangeOrigin = 'llm' | 'mcp' | 'human'` is carried on trusted `TransportContext`/`ToolInvocation`/`ToolGate`/`ToolContext` and never accepted from business args; human direct edits remain normal unless explicitly routed. Review actions are canonical tools in group `emerald-review` (`emerald.review.approve`, `emerald.review.revise`, `emerald.review.reject`, `emerald.review.bulk`) callable only from an authenticated window admin (Emerald Operator authority) session (`allowedTransports:['window']`, `allowedRoles:['admin']`, `kind:'human'`, `origin:'human'`, live `sessionId`, `mcpExposed:false`, `selfApprovalDenied:true`; refusal `NotAuthorized`/`SessionRequired`); no self-approval and no review action fields in business args. Comments use `MAX_REVIEW_COMMENT_CHARS`: non-empty comments emit canonical `emerald.review.comment` with a redacted log/event copy bounded by `MAX_LOG_DETAIL_CHARS` and intact bounded feedback; Approve/Reject without comment are silent, Revise always retries. Filters are closed AND over canonical metadata only (never source text) with canonical layout filter nodes incl `targetDocument`/`timeRange`/`chips`; bulk actions carry `{filter, reviewIdSnapshot, expectedCount}`, order by `projectId asc, reviewId asc`, act only on the active snapshot, refuse `ConflictError` without mutation if the matching set changed, and are disabled on zero matches. D-20 is the narrow human-review exception to D-06 parity.
+- **D-23 (event-bus review staging):** staging modules (`ai-tooling`, `refactor-cascade`, and editor-owned gated save/import) cross to the `editor-ui` review owner only over the foundation event bus with correlated `emerald.review.stageRequest` / `emerald.review.stageReply` events carrying closed, validated, bounded `ReviewStageRequest`/`ReviewStageReply` payloads; no `ReviewStorePort`, `ReviewStagingBoundary`, or other review provider port exists, and no sibling imports/calls occur. `editor-ui` validates, stages the non-authoritative `PendingReview`, and replies with `ReviewStageSuccessReply` (`reviewId`, `expiresAt`, `highlights`, `targets`, correlated) or `ReviewStageRefusalReply` (`refusal`); staging never mutates authority.
+- **D-24 (sole approver and stale mapping):** `editor-ui` review action handler is the sole staged-review approver and invokes `CodeStorePort.approveStagedBatch` to revalidate base revisions/graph hashes and commit one atomic batch; `refactor-cascade` registers no committer and never commits approved reviews (preview token consumed at staging). Review-approval stale/conflict returns canonical `ConflictError`, marks the review `stale` tombstone, and leaves authority intact; direct non-review `emerald.refactor.apply` keeps `CascadePlanStale`.
+
+## 4. Invariants
+
+- **INV-SC-1:** every refusal `name` is a member of canonical `refusals.json`; unknown names are a compile/lint failure.
+- **INV-SC-2:** every numeric bound is read from `limits.json`; no literal duplicate caps in implementation.
+- **INV-SC-3:** every log record contains the required schema fields; forbidden keys are absent after redaction; `detail` is bounded to `MAX_LOG_DETAIL_CHARS`; host-path-shaped substrings are masked and callers supply structured detail only (free-form fs/provider error text is not forwarded).
+- **INV-SC-4:** `correlationId`/`requestId` match canonical id regex; a missing correlation id is generated once at the entry boundary and propagated.
+- **INV-SC-5:** canonical JSON rejects `__proto__`, `constructor`, `prototype`, duplicate keys, lone UTF-16 surrogates, non-finite numbers, and functions/symbols; serialization sorts object keys lexicographically and uses compact separators.
+- **INV-SC-6:** project-relative path validation rejects absolute paths, empty segments, `.`/`..` segments, backslash ambiguity on POSIX, NUL, control chars, trailing spaces, and paths over `MAX_PATH_CHARS`; the resolved-realpath containment check is performed by `code-graph` before any read.
+- **INV-SC-7:** validation order is principal/authority (including AI tier), shape/type, limits, encoding/path, semantics/state, store precondition, mutation, post-condition.
+- **INV-SC-8:** no state mutation occurs on a refusal path; no raw source, secret, cookie, token, capability, request body, raw host path, or stack trace is exposed to callers or logs.
+- **INV-SC-9:** AI tier order is canonical `none < non-generative < non-code < full`; a tool invocation below `minAiTier` is `AiTierDenied`; an unknown tier is `ValueOutOfRange`; a tier never bypasses citations, gates, previews, or graph authority.
+- **INV-SC-10:** transport context is separate from business args; any `principal`/`correlationId`/`requestId`/`actor`/`origin`/`actingAgent`/`authority`/`action` key in tool args is `UnknownField`. `InvocationHandle` is opaque and foundation-minted per call; `ServiceRequestOptions.invocation` is passed only on service requests; `CapabilityClaims` are verified at the bridge (signature/`kid`/`aud`/`scope`/module/roles/transport/time predicates `0<exp-iat<=300000`/`exp>now`/`iat<=now+30000`/expiry/`jti`/revocation) and `Authorship` is derived only via `mapAuthorship`. `BridgeControlMessage` key distribution/rotation/retirement/revocation uses the authenticated control channel with immediate revocation on deactivation/logout (D-21/D-22). Bridge identity fails closed `Unauthenticated` with zero engine call/mutation; body `caller`/`actor`/`authorship` override is `UnknownField`; capability/principal material never enters args, logs, rendered output, or store records.
+- **INV-SC-11:** Gnosis wire nodes carry only base kinds (`Content`/`Fact`/`Reference`/`Community`); ontology types `Block`/`Line`/`Declaration`/`Invocation` are annotations assigned through the canonical ontology declare order and never appear in `Node.kind` or `Edge.kind`; unresolved/external invocations carry `target: null` and never a fake `Link`.
+- **INV-SC-12:** export results have `{ text, sha256, lineCount, revision }`; compilation is deterministic; save-receipt digest mismatch is `ExportMismatch`; optional future Gnosis wiki-specific compile spec adoption keeps the Emerald compiler as oracle/verifier only.
+- **INV-SC-13:** `TestRunnerPort` performs no source rewriting and its `test-run` output is a validated derived document; language adapters register as separate modules through `ParserPort`, not branches in `code-graph` core.
+- **INV-SC-14:** `PendingReview` is derived, non-authoritative review state owned in-memory by `editor-ui`; staging, Reject, and Revise never mutate authority (no `createSourceDocument`/`createFact`/`commitFile`/`commitBatch`), `priorState` is `existing` or `absent`, expiry is required and within `MAX_PENDING_REVIEW_AGE_MS`, queue count is capped by `MAX_PENDING_REVIEWS` (101st pending -> `OversizeInput`), candidate payload is bounded by `MAX_GRAPH_PAYLOAD_BYTES`, and `reviewId` matches canonical `^rev-[a-f0-9]{16,64}$` (`IdPort.mint('review')`/`IdSequence.review`) and is not an authority token. Expiry or approval conflict transitions `pending -> stale`, clears `candidateChange` to `null`, retains a bounded metadata tombstone until pruning/withdraw, excludes stale from the default pending filter, and refuses late actions `ConflictError` with zero authority mutation.
+- **INV-SC-15:** `ChangeOrigin` is derived only from authenticated transport and trusted proposal lineage on `TransportContext`/`ToolInvocation`/`ToolGate`/`ToolContext` and never accepted from business args; business args carrying `origin`, `actingAgent`, `authority`, or `action` are refused `UnknownField`. Review Required gates `llm`/`mcp` origins on canonical gated tools (human only on explicit trusted route) and never bypasses AI-tier, principal/roles/tool-group, path, citation, or optimistic-concurrency gates (AI tier is checked before staging).
+- **INV-SC-16:** Review action tools (`emerald.review.approve`, `emerald.review.revise`, `emerald.review.reject`, `emerald.review.bulk`) are callable only from an authenticated window admin (Emerald Operator authority) session with `kind === 'human'`, `origin === 'human'`, and a live `sessionId` (D-20); missing session -> `SessionRequired`, MCP/agent/LLM or wrong roles/transport -> `NotAuthorized`, self-approval by the acting agent's principal -> `NotAuthorized`, and the same handler/gate path is used for UI and MCP-origin staged items.
+- **INV-SC-17:** Review comments are bounded by `MAX_REVIEW_COMMENT_CHARS`; a non-empty comment on any action (Approve/Reject/Revise) is emitted as canonical `emerald.review.comment` (`{reviewId, action, comment, actingAgent, target, at}`) with the log/event copy redacted for secrets/tokens/cookies/capabilities/source bodies and bounded by `MAX_LOG_DETAIL_CHARS`, while the acting agent receives the intact bounded comment via the separate feedback path (`ReviewAgentFeedback`). Approve/Reject without comment emit no agent feedback and no comment event; Revise without comment still emits a retry ping. Canonical review lifecycle events are `emerald.review.staged`, `emerald.review.approved`, `emerald.review.rejected`, `emerald.review.revise`, `emerald.review.comment`.
+- **INV-SC-18:** `ReviewFilter` is closed and AND-combined over canonical fields (`agent`, `tool`, `subdirectory`, `origin`, `targetDocument`, `status`, `timeRange`, `metadataSearch`) with `origin: ChangeOrigin` including `human`, and canonical layout filter nodes/chips (including `targetDocument`, `timeRange`, `chips`); metadata search uses the canonical allow-list (`reviewId`, `origin`, `agent`, `tool`, `documentId`, `path`, `status`, `createdAt`) and never source text. `ReviewBulkSnapshot` `{filter, reviewIdSnapshot, expectedCount}` requires unique valid reviewIds, `expectedCount === reviewIdSnapshot.length`, and at most `MAX_PENDING_REVIEWS`; bulk actions apply only to that snapshot (hidden items never included), process in deterministic order `projectId asc, reviewId asc` within project-grouped atomic batches, refuse `ConflictError` without mutation if the matching set changed, and are disabled when zero items match.
+- **INV-SC-19:** D-23 staging has no provider port and no sibling import/call: `ReviewStageRequest`/`ReviewStageReply` are closed, validated, bounded payloads of canonical events `emerald.review.stageRequest`/`emerald.review.stageReply`; `editor-ui` is the sole review store owner (`PendingReview`, `reviewId` minting, limits, expiry/tombstone, `emerald.review.staged` emission); a reply is correlated by `correlationId`/`requestId` to its request, success carries `reviewId`/`expiresAt`/`highlights`/`targets`, refusal carries canonical `Refusal`, and staging never mutates authority.
+- **INV-SC-20:** D-24 `editor-ui` review action handler is the sole staged-review approver and commits only through `CodeStorePort.approveStagedBatch` (revalidating base revisions/graph hashes atomically); `refactor-cascade` registers no committer and preview tokens are consumed at staging. Review-approval conflict/stale returns canonical `ConflictError` and marks the review `stale` tombstone with zero authority mutation; direct non-review `emerald.refactor.apply` retains `CascadePlanStale`.
+
+## 5. Integration rules
+
+- Feature modules import only this public surface and their own internal files; they do not import sibling modules.
+- A new port or refusal is a canonical change routed through L1, not a local addition.
+- Error mapping: Gnosis wire codes map to canonical refusals; unknown statuses become `EngineError` or `InternalError` without leaking the engine body.
+- `Outcome` failures are logged exactly once at the owning boundary that creates the refusal; callers propagate `correlationId` and do not duplicate the log entry.
+- AI tier checks run at the tool gate using `requireAiTier`; `AiTierDenied` is logged once at `warn` with canonical refusal metadata and no tier bypasses citations, previews, or graph authority.
+- D-07 interim export uses the Emerald compiler; Gnosis rejected export request is tracked at L1 and does not create a second export authority.
+- D-17/D-21/D-22 bridge routes fail closed `Unauthenticated` with zero engine call/mutation until the FR-FOUNDATION-01 Option A trusted invocation-context seam and host capability/control-channel land; no unauthenticated loopback or connect/adopt fallback exists. Modules pass `ServiceRequestOptions { invocation }` on service requests; tokens/capabilities never cross into args, logs, or renders; bridge validates claims and revocation/key lifecycle per D-22 and derives `Authorship` only via `mapAuthorship`.
+- D-10 test instrumentation and D-12 language adapters are separate foundation modules behind declared ports; shared contracts declares the contracts only.
+- D-18/D-21 transport context is supplied once by the trusted gate/`InvocationHandle` and carried separately from business args; internal port calls carry explicit correlation parameters, and `ServiceRequestOptions.invocation` is the only host-capability handoff.
+- D-19/D-23 review staging: `mcp-contract`/tool gate resolves trusted `ChangeOrigin` and, when Review Required applies, the gated handler sends a correlated `ReviewStageRequest` on the foundation event bus (`emerald.review.stageRequest`) to `editor-ui` instead of committing; `editor-ui` validates/stages the non-authoritative `PendingReview` and replies on `emerald.review.stageReply` with `ReviewStageReply` (`reviewId`, `expiresAt`, highlights/targets or `Refusal`). No review provider port or sibling call exists. The gated tool returns `ReviewStageResult` `{status:'review-required', reviewId, highlights, targets}`. `editor-ui` owns the in-memory review store/tombstone lifecycle and queue pane; shared contracts defines types/validators only.
+- D-24 staged approval: `editor-ui` review action handler is the sole approver and calls `CodeStorePort.approveStagedBatch` after base-revision/graph-hash revalidation; `refactor-cascade` registers no committer and never commits approved reviews. Review-approval stale/conflict -> `ConflictError` + `stale` tombstone, no overwrite; direct `emerald.refactor.apply` still maps stale to `CascadePlanStale`.
+- D-20 review action authority is checked at the tool gate with `requireReviewActionAuthority`; refusal logs use canonical `SessionRequired`/`NotAuthorized` at `warn` and never mutate review or authority state. This is the narrow human-review exception to D-06 parity.
+- Review comment boundary: the event/log copy is always redacted and bounded to `MAX_LOG_DETAIL_CHARS`; agent feedback is a separate bounded-intact copy (<= `MAX_REVIEW_COMMENT_CHARS`) and must not be sourced from a redacted log record.
+- Review stage transport events `emerald.review.stageRequest`/`emerald.review.stageReply` are metadata/bounded-candidate envelopes only: no source text (except bounded candidate graph payloads on the private bus), no secrets/tokens/capabilities, no raw host paths; malformed payloads or correlation mismatch are refused without staging or authority mutation.
+
+## 6. Dependencies and consumers
+
+Consumes nothing but canonical JSON. Consumed by every other subdivision. No dependency cycles.
+
+<!-- BEGIN GENERATED CANONICAL REFERENCE -->
+> Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
+
+- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.5.0`; Gnosis service `http://127.0.0.1:3789`.
+- **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
+- **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
+- **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
+- **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.
+<!-- END GENERATED CANONICAL REFERENCE -->
