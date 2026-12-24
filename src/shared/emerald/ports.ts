@@ -203,6 +203,7 @@ export interface ReadFactsInput extends CorrelationContext {
   readonly factKey?: string
   readonly prefix?: string
   readonly limit?: number
+  readonly offset?: number
 }
 export interface WriteDerivedDocumentInput extends CorrelationContext {
   readonly wikiId: string
@@ -225,7 +226,7 @@ export interface CodeStorePort {
   listFiles(input: ListFilesInput): Promise<Outcome<readonly FileSummary[]>>
   getFileDocument(input: GetFileInput): Promise<Outcome<FileDocumentView>>
   getFileDocuments(input: { readonly documentIds: readonly string[]; readonly correlationId: string }): Promise<Outcome<readonly FileDocumentView[]>>
-  readDocumentNode(input: { readonly documentId: string; readonly nodeId?: string; readonly correlationId: string }): Promise<Outcome<DocumentNodeView>>
+  readDocumentNode(input: { readonly documentId: string; readonly nodeId?: string; readonly wikiId?: string; readonly correlationId: string }): Promise<Outcome<DocumentNodeView>>
   createSourceDocument(input: CreateSourceDocumentInput): Promise<Outcome<{ readonly documentId: string; readonly revision: number; readonly status: 'created' | 'reconciled' }>>
   /** Optional compensating cleanup for an uncommitted orphan created by a failed import. */
   deleteSourceDocument?(input: { readonly documentId: string; readonly correlationId: string }): Promise<Outcome<true>>

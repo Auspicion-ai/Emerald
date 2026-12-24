@@ -14,33 +14,30 @@ export interface SemanticSearchResult { hits: SearchHit[]; degraded?: 'vector-un
 export interface AttributionRecord { id: string; projectId: string; evidenceKind: EvidenceKind; evidence: Citation; segment: Citation; score: number; rationale: string; citations: Citation[]; authorship: Authorship; createdAt: string }
 export interface AttributionProposal { factKey: string; value: string; citations: Citation[]; fact: FactView }
 
+// Shared canonical review types from shared-contracts (single source; no local duplicate shapes):
+// ChangeOrigin = 'llm' | 'mcp' | 'human'; ReviewHighlightRange { startLine, endLine };
+// ReviewHighlight { documentId, path?, ranges: ReviewHighlightRange[] }; PendingReviewTarget = ReviewTarget;
+// ReviewActingAgent { principalId, transport, tool, correlationId };
+// ReviewStageRequest { projectId, origin, actingAgent, target: PendingReviewTarget[], candidateChange, createdAt, expiresAt, correlationId, requestId? };
+// ReviewStageResult { status: 'review-required', reviewId, highlights: ReviewHighlight[], targets: PendingReviewTarget[] };
+// ReviewStageReply = { ok:true, status:'review-required', reviewId, highlights, targets, expiresAt, correlationId, requestId? }
+//                   | { ok:false, status:'refused', refusal, correlationId, requestId? }.
+// The D-23 stage request uses singular `target` (list) and carries the gated tool in `actingAgent.tool`;
+// the correlated reply carries the canonical ReviewStageReply fields and is validated with shared
+// validateReviewStageReply/validateReviewStageResult. No nested `outcome` wrapper and no local request type.
+
 export const REVIEW_STAGE_REQUEST_EVENT = 'emerald.review.stageRequest' as const
 export const REVIEW_STAGE_REPLY_EVENT = 'emerald.review.stageReply' as const
 
 // Closed/bounded payload published by ai-tooling; canonical event names from contracts.json (D-23).
-export interface ReviewStageRequestPayload {
-  correlationId: string
-  requestId?: string
-  projectId: string
-  origin: ChangeOrigin              // shared canonical union 'llm'|'mcp'|'human'; ai-tooling stages only 'llm'|'mcp'
-  actingAgent: ReviewActingAgent    // trusted ToolContext-derived, never args
-  tool: string                     // canonical gated tool
-  targets: PendingReviewTarget[]   // closed target shape incl. priorState/highlightRanges
-  candidateChange: unknown         // bounded by MAX_GRAPH_PAYLOAD_BYTES; non-authoritative
-  createdAt: string
-  expiresAt: string                // required; <= createdAt + MAX_PENDING_REVIEW_AGE_MS
-}
+export type ReviewStageRequestPayload = ReviewStageRequest
 
-// Correlated reply from editor-ui: shared canonical Outcome/ReviewStageResult shapes.
-export interface ReviewStageReplyPayload {
-  correlationId: string
-  requestId?: string
-  outcome: Outcome<ReviewStageResult> // ok:true -> status/reviewId/highlights/targets; ok:false -> canonical refusal
-}
+// Correlated reply from editor-ui: shared canonical ReviewStageReply (flat ok/status/reviewId/highlights/targets or refusal).
+export type ReviewStageReplyPayload = ReviewStageReply
 
 // Narrow wrapper over the foundation event bus for D-23 review staging. NOT a canonical provider port:
 // canonical providerPorts has no review port, there is no ReviewStorePort/ReviewStagingBoundary, and no
-// sibling module is imported or called directly.
+// sibling module is imported or called directly. Implemented by ReviewStageClient over EventBus.
 export interface ReviewStageEventBus {
   request(input: {
     event: typeof REVIEW_STAGE_REQUEST_EVENT
@@ -48,7 +45,7 @@ export interface ReviewStageEventBus {
     correlationId: string
     requestId?: string
     payload: ReviewStageRequestPayload
-  }): Promise<Outcome<ReviewStageReplyPayload>>
+  }): Promise<Outcome<ReviewStageResult>>
 }
 
 export class EmeraldIntelligenceModule {
@@ -69,13 +66,13 @@ export interface AttributionPort {
 export interface AttributionCandidate { citation: Citation; score: number; rationale: string; citations: Citation[] }
 ```
 
-`ReviewStageResult` is the shared canonical success shape (`{status:'review-required'; reviewId: string; highlights: ReviewHighlightRange[]; targets: PendingReviewTarget[]}`); `highlights` entries are only `{startLine, endLine}` and never a separate document/path-bearing shape. `ChangeOrigin` is the shared union `'llm' | 'mcp' | 'human'`; only `llm`/`mcp` are staged by Review Required.
+`ReviewStageResult` is the shared canonical success shape (`{status:'review-required'; reviewId: string; highlights: ReviewHighlight[]; targets: PendingReviewTarget[]}`) where each `ReviewHighlight` is `{documentId, path?, ranges: ReviewHighlightRange[]}` and ranges are bare `{startLine,endLine}` pairs (empty ranges allowed when no line range); `highlights` entries are shared `ReviewHighlight` values (`documentId`, optional `path`, per-document `ranges` of bare `ReviewHighlightRange {startLine,endLine}`); `PendingReviewTarget` carries `documentId`/`path?`/revision/hashes/`highlightRanges`/`priorState`. `ChangeOrigin` is the shared union `'llm' | 'mcp' | 'human'`; only `llm`/`mcp` are staged by Review Required.
 
 ## 2. State and invariants
 
 - In-memory derived embedding cache only: `Map<sha256(text)+'|'+providerId, {vector: number[]; providerId: string; at: string}>` bounded; clear on withdraw. No authority.
 - No local persistence of attributions; records are Gnosis facts. Query decodes from `FactView.value`. Derived facts are auxiliary Gnosis records in the project wiki, never source graph nodes (D-04).
-- No pending-review store in `ai-tooling`: `PendingReview` state is owned by `editor-ui` (in-memory, non-authoritative, bounded `MAX_PENDING_REVIEWS`, expiry `MAX_PENDING_REVIEW_AGE_MS`, `reviewId` `^rev-[a-f0-9]{16,64}$` via `IdPort.mint('review')`, cleared on withdraw). `ai-tooling` creates a closed/bounded candidate request only and publishes it over the foundation event bus (`emerald.review.stageRequest`); `editor-ui` validates/stages it and returns correlated `emerald.review.stageReply` (`ReviewStageReplyPayload` carrying `Outcome<ReviewStageResult>`). No review provider port/`ReviewStorePort`/`ReviewStagingBoundary` exists (D-05 provider-port set unchanged); no authority/state survives in `ai-tooling`; a `reviewId` is not an authority token. Per-call correlation state is bounded to the in-flight request; replies are accepted once and only when `correlationId`/`requestId` match; unmatched/late/duplicate replies are ignored/rejected, and a missing/malformed reply is `InternalError` with zero authority mutation.
+- No pending-review store in `ai-tooling`: `PendingReview` state is owned by `editor-ui` (in-memory, non-authoritative, bounded `MAX_PENDING_REVIEWS`, expiry `MAX_PENDING_REVIEW_AGE_MS`, `reviewId` `^rev-[a-f0-9]{16,64}$` via `IdPort.mint('review')`, cleared on withdraw). `ai-tooling` creates a closed/bounded candidate request only and publishes it over the foundation event bus (`emerald.review.stageRequest`); `editor-ui` validates/stages it and returns correlated `emerald.review.stageReply` (`ReviewStageReplyPayload` carrying `Outcome<ReviewStageResult>`). No review provider port/`ReviewStorePort`/`ReviewStagingBoundary` exists (D-05 provider-port set unchanged); no authority/state survives in `ai-tooling`; a `reviewId` is not an authority token. Per-call correlation state is bounded to the in-flight request; replies are accepted once and only when `correlationId`/`requestId` match; completed correlation ids are single-use (reuse is refused `InternalError`), unmatched/late/duplicate replies are ignored with no state change (duplicate/late logged), and a missing/malformed reply for a matched in-flight request is `InternalError` with zero authority mutation.
 - `editor-ui` owns queue/lifecycle: full queue (`MAX_PENDING_REVIEWS`) refuses `OversizeInput` (never `RateLimited`); expiry/fault `review.expire` transitions `pending -> stale`, clears candidate payload (`candidateCleared`), retains a bounded metadata tombstone until capacity pruning or module withdraw; the pending filter excludes stale items; late Approve/Reject/Revise/Bulk on stale/expired reviews refuses `ConflictError` with zero mutation. Approval/commit is owned solely by the `editor-ui` review action handler (D-24), which invokes the `gnosis-store` staged approval path (`approveStagedBatch` per D-24; `approvePendingFact` for pending fact-create candidates per canonical `CodeStorePort`); `ai-tooling` registers no committer and never approves/commits a staged review.
 - Invariants: every returned hit/proposal has ≥1 citation that resolves in the project at call time; score finite in `[0,1]`; no provider-supplied `authority|role|caller|tool|origin|action` field survives; no AI tool calls `commitFile`/`commitBatch`; all result arrays bounded ≤ `MAX_SEARCH_TOP_K`/`MAX_ATTRIBUTION_CANDIDATES`; under Review Required with trusted origin `llm`/`mcp`, no `createFact` occurs before operator approval and the staged candidate is bounded by `MAX_GRAPH_PAYLOAD_BYTES`.
 - Evidence documents are read only via `CodeStorePort.readDocumentNode` in the same project wiki; source-file documents come only from the project manifest/decoded graphs (D-04).
@@ -113,7 +110,7 @@ No tier permits source-graph mutation without an explicit call, citations/valida
 5. factKey derive deterministic from projectId/evidence/segment; check existing via `readFacts` prefix -> `ConflictError` if duplicate; encode record canonical JSON.
 6. **Review Required policy (D-19/D-20/D-23/D-24):** read operator-configured `reviewRequired` (not args) and trusted `ctx.origin` (shared `ChangeOrigin`; missing/invalid -> `NotAuthorized` fail-closed). If `reviewRequired` and `ctx.origin` ∈ canonical `reviewPolicy.appliesToOrigins` (`llm`|`mcp`):
    - construct candidate fact payload `{projectId, factKey, value, citations:[segment, evidence] dedup, homeDocumentId, authorship}` and bounded non-authoritative staging payload via `review.ts`: `origin` = trusted `ctx.origin`, `actingAgent: ReviewActingAgent` = `{principalId: ctx.actor, transport, tool: ctx.tool, correlationId: ctx.correlationId}` from trusted context (never args), `targets: PendingReviewTarget[]` = affected cited/evidence/segment/home documents with observed `baseRevision`, `graphHash`, `candidateGraphHash`, optional `path`, `priorState:'absent'` for the new fact, deterministic `highlightRanges: ReviewHighlightRange[]` from resolved evidence/segment node line coordinates (empty list when no line range), `candidateChange` = candidate fact payload, `createdAt` from `ClockPort`, `expiresAt` = `createdAt + MAX_PENDING_REVIEW_AGE_MS`, `status:'pending'`.
-   - validate candidate payload size ≤ `MAX_GRAPH_PAYLOAD_BYTES` -> `OversizeInput`; validate closed/bounded `ReviewStageRequestPayload` (no extra keys, origin `llm`/`mcp`, valid projectId/targets/highlights/actingAgent/expiresAt) before publishing `emerald.review.stageRequest` with `correlationId`/`requestId` to `editor-ui` over the foundation event bus. Await correlated single-use `emerald.review.stageReply` (`ReviewStageReplyPayload`) via `ReviewStageEventBus.request`. Propagate a reply refusal unchanged (`OversizeInput` when queue full at `MAX_PENDING_REVIEWS`, never `RateLimited`; `Unauthenticated`/`ConflictError`/`EngineUnavailable`/`InternalError` as returned). A missing/malformed/mismatched/duplicate/late reply -> `InternalError` with zero `createFact`; staging creates no Gnosis authority change. On `ok:true`, validate the replied shared canonical `ReviewStageResult` (`status:'review-required'`, `reviewId` matches canonical `ids.review`/pattern, `highlights` are valid `ReviewHighlightRange[]`, `targets` are valid `PendingReviewTarget[]` and match submitted targets/candidate metadata; malformed/invalid -> `InternalError` zero `createFact`). `editor-ui` stages the `PendingReview` and emits `emerald.review.staged` once; `ai-tooling` does not emit a duplicate review lifecycle event, does **not** call `createFact`, does **not** emit `emerald.attribution.updated`, and returns the shared canonical `ReviewStageResult` (`highlights` derived from reply, canonical `{startLine,endLine}` shape; `targets` canonical `PendingReviewTarget[]`).
+   - validate candidate payload size ≤ `MAX_GRAPH_PAYLOAD_BYTES` -> `OversizeInput`; validate closed/bounded `ReviewStageRequestPayload` (no extra keys, origin `llm`/`mcp`, valid projectId/targets/highlights/actingAgent/expiresAt) before publishing `emerald.review.stageRequest` with `correlationId`/`requestId` to `editor-ui` over the foundation event bus. Await correlated single-use `emerald.review.stageReply` (`ReviewStageReplyPayload`) via `ReviewStageEventBus.request`. Propagate a reply refusal unchanged (`OversizeInput` when queue full at `MAX_PENDING_REVIEWS`, never `RateLimited`; `Unauthenticated`/`ConflictError`/`EngineUnavailable`/`InternalError` as returned). A missing/malformed/mismatched/duplicate/late reply -> `InternalError` with zero `createFact`; staging creates no Gnosis authority change. On `ok:true`, validate the replied shared canonical `ReviewStageResult` (`status:'review-required'`, `reviewId` matches canonical `ids.review`/pattern, `highlights` are valid shared `ReviewHighlight[]` with bare `ReviewHighlightRange` entries, `targets` are valid `PendingReviewTarget[]` and match submitted targets/candidate metadata; malformed/invalid -> `InternalError` zero `createFact`). `editor-ui` stages the `PendingReview` and emits `emerald.review.staged` once; `ai-tooling` does not emit a duplicate review lifecycle event, does **not** call `createFact`, does **not** emit `emerald.attribution.updated`, and returns the shared canonical `ReviewStageResult` (`highlights` derived from reply as shared `ReviewHighlight[]` with canonical per-document `ranges: ReviewHighlightRange[]` (`{startLine,endLine}` entries); `targets` canonical `PendingReviewTarget[]`).
 7. Otherwise (reviewRequired off, or trusted origin `human` not explicitly routed; explicit routing is an operator/UI policy outside tool args, no implicit expansion): call `createFact` with citations `[segment, evidence]` dedup, authorship derived via canonical `mapAuthorship` from trusted principal; map store refusal (including `Unauthenticated`); explicit call is confirmation for one derived-fact write (D-09); emit `emerald.attribution.updated`; return proposal.
 No source graph mutation; no background write. When no optional model provider is configured, the deterministic attribution adapter is used. If a configured model adapter is unavailable, the call returns `ProviderUnavailable`; if it returns malformed or untrustworthy output, the call returns `ProviderError` or `AttributionInvalid`. It never silently substitutes deterministic output for a configured provider's failure. Full-tier comment/code edit proposals are not applied here: they go only through explicit normal `emerald.file.save`/`emerald.refactor.apply` previewed/gated calls (D-09), which apply the same Review Required staging at their owning modules.
 
@@ -168,7 +165,7 @@ Seams: fake store/embedding/attribution (including fake `readDocumentNode` evide
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
-- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.5.0`; Gnosis service `http://127.0.0.1:3789`.
+- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
 - **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.

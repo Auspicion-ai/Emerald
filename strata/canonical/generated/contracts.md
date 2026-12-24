@@ -3,7 +3,7 @@
 Source: `strata/canonical/contracts.json`. Regenerate with `node strata/tools/docs-generate.mjs`.
 
 - Code graph schema: `emerald-code-graph/1`
-- Foundation: `provident-electron` `^0.5.0`, renderer `provident-ssr`
+- Foundation: `provident-electron` `^0.6.0`, renderer `provident-ssr`
 - Gnosis service: `http://127.0.0.1:3789` (methods POST)
 - Graph node types: File, Block, Line, Declaration, Invocation (Gnosis ontology types: Block, Line, Declaration, Invocation)
 - Graph relation types: declares, references, calls, constructs, assigns, reads, writes, extends, implements, imports, exports, member-of, overrides, tests, covers, attributed-to, attributed-from

@@ -64,6 +64,12 @@ async function makeGateEnv(options: { limits?: Record<string, number | undefined
   store.seedEvidence('doc-spec', { title: 'specs/feature.md', nodes: [{ nodeId: 'n1', value: 'feature spec alpha beta' }, { nodeId: 'n2', value: 'second evidence' }] })
   const principalsMap = new Map<InvocationHandle, Principal>()
   const handles = new Map<string, InvocationHandle>()
+  let callSeq = 0
+  const nextCorrelation = (extra: Record<string, unknown>): string => {
+    if (typeof extra.correlationId === 'string') return extra.correlationId
+    callSeq += 1
+    return `corr-gate-${String(callSeq).padStart(4, '0')}`
+  }
   const catalog = new ToolCatalog({
     clock,
     ids,
@@ -101,10 +107,10 @@ async function makeGateEnv(options: { limits?: Record<string, number | undefined
       return handle
     },
     invoke(handle, tool, args, origin = 'llm', extra = {}) {
-      return catalog.invoke({ tool, args, invocation: handle, origin, correlationId: CORR, requestId: REQ, ...extra } as never)
+      return catalog.invoke({ tool, args, invocation: handle, origin, correlationId: nextCorrelation(extra), requestId: REQ, ...extra } as never)
     },
     validate(handle, tool, args, origin = 'llm', extra = {}) {
-      return catalog.validate({ tool, args, invocation: handle, origin, correlationId: CORR, requestId: REQ, ...extra } as never) as Outcome<any>
+      return catalog.validate({ tool, args, invocation: handle, origin, correlationId: nextCorrelation(extra), requestId: REQ, ...extra } as never) as Outcome<any>
     },
     attachReply() {
       events.on('emerald.review.stageRequest', (payload: any) => {
@@ -343,7 +349,7 @@ describe('ai-tooling gate, AI tier, and canonical metadata', () => {
       { name: 'propose group drift', overrides: { tool: 'emerald.attribution.propose', group: 'read' }, expected: 'SchemaMismatch' },
       { name: 'compile minAiTier drift', overrides: { tool: 'emerald.fact.compile', minAiTier: 'full' }, expected: 'SchemaMismatch' },
       { name: 'search mutates drift', overrides: { tool: 'emerald.search.semantic', mutates: true }, expected: 'SchemaMismatch' },
-      { name: 'reviewGated extra', overrides: { tool: 'emerald.attribution.propose', reviewGated: false }, expected: 'UnknownField' },
+      { name: 'reviewGated extra', overrides: { tool: 'emerald.attribution.propose', reviewGated: false }, expected: 'SchemaMismatch' },
       { name: 'reserved origin argSchema', overrides: { tool: 'emerald.attribution.propose', argSchema: { projectId: { type: 'string', required: true }, origin: { type: 'string' } } }, expected: 'SchemaMismatch' }
     ]
     for (const c of cases) {

@@ -28,7 +28,7 @@ import {
 } from './types.js'
 
 const REGISTRATION_KEYS = new Set([
-  'tool', 'internalName', 'group', 'mutates', 'uiAction', 'minAiTier', 'argSchema', 'handler', 'postCondition'
+  'tool', 'internalName', 'group', 'mutates', 'uiAction', 'minAiTier', 'reviewGated', 'argSchema', 'handler', 'postCondition'
 ])
 const REGISTRATION_REQUIRED = [
   'tool', 'internalName', 'group', 'mutates', 'uiAction', 'minAiTier', 'argSchema', 'handler'
@@ -162,6 +162,14 @@ export function validateModuleDeclaration(
     const meta = deriveEntryMeta(row, ctx)
     if (!meta.ok) {
       return fail(ctx, 'SchemaMismatch', { subject: tool, field: `/tools/${i}/reviewGated`, detail: meta.refusal.detail })
+    }
+    if (raw.reviewGated !== undefined) {
+      if (typeof raw.reviewGated !== 'boolean') {
+        return fail(ctx, 'InvalidArgument', { subject: tool, field: `/tools/${i}/reviewGated`, detail: 'expected boolean' })
+      }
+      if (raw.reviewGated !== meta.value.reviewGated) {
+        return fail(ctx, 'SchemaMismatch', { subject: tool, field: `/tools/${i}/reviewGated`, detail: 'reviewGated conflicts with canonical reviewPolicy metadata' })
+      }
     }
     const argSchema = validateArgSchema(raw.argSchema, tool, ctx)
     if (!argSchema.ok) {

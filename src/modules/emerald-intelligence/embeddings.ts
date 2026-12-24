@@ -27,6 +27,18 @@ function cpLength(value: string): number {
   return Array.from(value).length
 }
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true
+      i += 1
+    } else if (code >= 0xdc00 && code <= 0xdfff) return true
+  }
+  return false
+}
+
 function textHash(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
@@ -48,6 +60,9 @@ export function validateEmbeddingInputs(
     const text = texts[i]
     if (typeof text !== 'string' || text.length === 0) {
       return refuse('InvalidArgument', ctx, { field: `/texts/${i}`, detail: 'expected non-empty string' })
+    }
+    if (hasLoneSurrogate(text)) {
+      return refuse('InvalidArgument', ctx, { field: `/texts/${i}`, detail: 'string contains lone surrogate' })
     }
     if (cpLength(text) > maxChars) {
       return refuse('OversizeInput', ctx, { field: `/texts/${i}`, detail: 'input exceeds MAX_EMBEDDING_INPUT_CHARS' })
@@ -95,8 +110,8 @@ export function validateEmbeddingResult(
       norm += n * n
       vector.push(n)
     }
-    if (!(norm > 0)) {
-      return refuse('ProviderError', ctx, { field: `/embeddings/vectors/${i}`, detail: 'zero-norm embedding vector' })
+    if (!Number.isFinite(norm) || !(norm > 0)) {
+      return refuse('ProviderError', ctx, { field: `/embeddings/vectors/${i}`, detail: 'invalid-norm embedding vector' })
     }
     vectors.push(vector)
   }
@@ -110,6 +125,7 @@ export function embeddingCacheKey(text: string, providerId: string): string {
 export class IntelligenceEmbeddingService {
   private readonly deps: EmbeddingCacheDeps
   private readonly cache = new Map<string, EmbeddingVectorRecord>()
+  private readonly knownProviderIds = new WeakMap<object, string>()
 
   constructor(deps: EmbeddingCacheDeps = {}) {
     this.deps = deps
@@ -131,7 +147,10 @@ export class IntelligenceEmbeddingService {
 
   cacheSize(): number { return this.cache.size }
 
-  clear(): void { this.cache.clear() }
+  clear(): void {
+    this.cache.clear()
+    // WeakMap entries age out with their provider instances.
+  }
 
   private put(key: string, record: EmbeddingVectorRecord): void {
     if (!this.cache.has(key) && this.cache.size >= this.maxEntries()) {
@@ -141,12 +160,11 @@ export class IntelligenceEmbeddingService {
     this.cache.set(key, record)
   }
 
-  private lookup(text: string): { readonly key: string; readonly record: EmbeddingVectorRecord } | undefined {
-    const prefix = `${textHash(text)}|`
-    for (const [key, record] of this.cache.entries()) {
-      if (key.startsWith(prefix)) return { key, record }
-    }
-    return undefined
+  private lookup(text: string, providerId: string | undefined): { readonly key: string; readonly record: EmbeddingVectorRecord } | undefined {
+    if (providerId === undefined) return undefined
+    const key = embeddingCacheKey(text, providerId)
+    const record = this.cache.get(key)
+    return record ? { key, record } : undefined
   }
 
   async embed(
@@ -160,8 +178,10 @@ export class IntelligenceEmbeddingService {
       const texts = checked.value
       const resolved: Array<{ readonly key: string; readonly record: EmbeddingVectorRecord } | undefined> = new Array(texts.length).fill(undefined)
       const missing: Array<{ readonly index: number; readonly text: string }> = []
+      const providerKey = provider && typeof provider === 'object' ? provider as object : undefined
+      const knownProviderId = providerKey ? this.knownProviderIds.get(providerKey) : undefined
       for (let i = 0; i < texts.length; i += 1) {
-        const hit = this.lookup(texts[i]!)
+        const hit = this.lookup(texts[i]!, knownProviderId)
         if (hit) resolved[i] = hit
         else missing.push({ index: i, text: texts[i]! })
       }
@@ -181,6 +201,7 @@ export class IntelligenceEmbeddingService {
         if (!raw.ok) return raw
         const validated = validateEmbeddingResult(raw.value, missing.length, ctx)
         if (!validated.ok) return validated
+        if (providerKey) this.knownProviderIds.set(providerKey, validated.value.providerId)
         for (let i = 0; i < missing.length; i += 1) {
           const entry = missing[i]!
           const vector = validated.value.vectors[i]!
@@ -195,9 +216,12 @@ export class IntelligenceEmbeddingService {
       let dimension: number | undefined
       for (const item of resolved) {
         if (!item) return refuse('ProviderError', ctx, { subject: 'embedding', detail: 'embedding cache resolution failed' })
-        vectors.push([...item.record.vector])
+        if (providerId !== undefined && (item.record.providerId !== providerId || item.record.vector.length !== dimension)) {
+          return refuse('ProviderError', ctx, { subject: 'embedding', detail: 'mixed embedding provider or dimension' })
+        }
         providerId = providerId ?? item.record.providerId
         dimension = dimension ?? item.record.vector.length
+        vectors.push([...item.record.vector])
       }
       return ok({ vectors, dimension: dimension ?? 0, providerId: providerId ?? 'unknown' })
     } catch {

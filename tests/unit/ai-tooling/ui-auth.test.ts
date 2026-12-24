@@ -178,3 +178,59 @@ describe('ai-tooling panes, search stage, and client render containment', () => 
     expect(env.store.calls.some((c) => c.op === 'createFact')).toBe(false)
   })
 })
+
+describe('ai-tooling UI hardening regressions', () => {
+  it('bounds stage snippets and contains malformed search results with refusal logging and prior paint retention', async () => {
+    const hugeSnippet = 'x'.repeat(limitValue('MAX_LINE_LENGTH_CHARS') + 500)
+    const stage = authorSearchStage({
+      query: 'q',
+      result: {
+        engine: 'gnosis',
+        hits: [{
+          documentId: 'doc-a', nodeId: 'l:2', path: 'src/a.ts', line: 1, score: 0.5,
+          snippet: hugeSnippet, citation: { documentId: 'doc-a', nodeId: 'l:2' }
+        }]
+      }
+    })
+    const stageJson = JSON.stringify(stage)
+    expect(stageJson).not.toContain(hugeSnippet)
+    expect(stageJson).not.toMatch(/x{4097}/)
+
+    const clock = makeClock()
+    const { sink, records } = makeSink()
+    let mode: 'ok' | 'throw' = 'ok'
+    const client = new EmeraldIntelligenceClient({
+      render: {
+        pane: () => ({ author: () => ({ status: 'accepted' }) }),
+        stage: () => ({ author: () => ({ status: 'accepted' }) })
+      },
+      call: async (tool) => {
+        if (mode === 'throw') throw new Error('call failed Bearer secret-token')
+        if (tool === 'emerald.search.semantic') {
+          return { ok: true, value: { engine: 'gnosis', hits: [{ documentId: 'doc-a' }] } }
+        }
+        return { ok: true, value: [] }
+      },
+      clock,
+      logger: sink
+    })
+    const good = client.renderSearchStage({ engine: 'gnosis', hits: [] }, 'q')
+    expect(good.ok).toBe(true)
+    const prior = client.getLastStageForest()
+    const malformed = client.renderSearchStage({ engine: 'gnosis', hits: [{ documentId: 'doc-a' }] } as any, 'q')
+    expect(!malformed.ok && malformed.refusal.name).toBe('InvalidState')
+    expect(client.getLastStageForest()).toBe(prior)
+    expect(records.some((r) => r.event === 'search.render' && r.refusal === 'InvalidState')).toBe(true)
+
+    const malformedCall = await client.search({ projectId: 'prj-0001', query: 'q' })
+    expect(!malformedCall.ok && malformedCall.refusal.name).toBe('InvalidState')
+    expect(records.some((r) => r.event === 'emerald.search.semantic' && r.refusal === 'InvalidState')).toBe(true)
+    mode = 'throw'
+    const thrown = await client.search({ projectId: 'prj-0001', query: 'q' })
+    expect(!thrown.ok && thrown.refusal.name).toBe('InternalError')
+    const thrownLog = records.find((r) => r.event === 'emerald.search.semantic' && r.refusal === 'InternalError')
+    expect(thrownLog).toBeTruthy()
+    expect(JSON.stringify(thrownLog)).not.toContain('secret-token')
+    expect(JSON.stringify(thrownLog)).not.toContain('Bearer')
+  })
+})

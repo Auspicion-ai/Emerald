@@ -1,7 +1,7 @@
 {
   "name": "emerald",
   "version": "0.1.0",
-  "description": "Emerald — the Auspicion coding app/harness on Provident-Electron/Node + Gnosis",
+  "description": "Emerald \u2014 the Auspicion coding app/harness on Provident-Electron/Node + Gnosis",
   "license": "AGPL-3.0",
   "type": "module",
   "scripts": {
@@ -12,7 +12,7 @@
     "docs:lint": "node strata/tools/docs-lint.mjs --freeze"
   },
   "dependencies": {
-    "provident-electron": "^0.5.0"
+    "provident-electron": "^0.6.0"
   },
   "devDependencies": {
     "@types/node": "^24.13.6",

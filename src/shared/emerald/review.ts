@@ -438,8 +438,8 @@ export function validateReviewTarget(value: unknown, ctx: CorrelationContext, pr
     out[key] = v
   }
   const ranges = value.highlightRanges
-  if (!Array.isArray(ranges) || ranges.length === 0) {
-    return refuse('InvalidArgument', ctx, { field: `${prefix}/highlightRanges`, detail: 'highlightRanges must be non-empty' })
+  if (!Array.isArray(ranges)) {
+    return refuse('InvalidArgument', ctx, { field: `${prefix}/highlightRanges`, detail: 'highlightRanges must be an array' })
   }
   if (ranges.length > limitValue('MAX_SOURCE_FILE_LINES')) {
     return refuse('OversizeInput', ctx, { field: `${prefix}/highlightRanges`, detail: 'highlightRanges exceeds bound' })
@@ -528,7 +528,7 @@ function validateHighlightList(value: unknown, ctx: CorrelationContext, prefix: 
       if (!p.ok) return refuse(p.refusal.name, ctx, { field: `${prefix}/${i}/path`, detail: p.refusal.detail ?? 'invalid path' })
       ;(item as { path?: string }).path = p.value
     }
-    if (!Array.isArray(h.ranges) || h.ranges.length === 0) return refuse('InvalidArgument', ctx, { field: `${prefix}/${i}/ranges`, detail: 'ranges must be non-empty' })
+    if (!Array.isArray(h.ranges)) return refuse('InvalidArgument', ctx, { field: `${prefix}/${i}/ranges`, detail: 'ranges must be an array' })
     if (h.ranges.length > limitValue('MAX_SOURCE_FILE_LINES')) return refuse('OversizeInput', ctx, { field: `${prefix}/${i}/ranges`, detail: 'ranges exceeds bound' })
     for (let j = 0; j < h.ranges.length; j += 1) {
       const r = validateHighlightRange(h.ranges[j], ctx, `${prefix}/${i}/ranges/${j}`)

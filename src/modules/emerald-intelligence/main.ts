@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { APPLIES_TO_ORIGINS, TOOL_BY_NAME, limitValue } from '../../shared/emerald/canonical.js'
+import { APPLIES_TO_ORIGINS, GATED_TOOLS, TOOL_BY_NAME, limitValue } from '../../shared/emerald/canonical.js'
 import { canonicalJsonString, parseJsonStrict } from '../../shared/emerald/canonical-json.js'
 import { emitInfo, emitRefusal, redactRecord, type LogSink } from '../../shared/emerald/log.js'
 import { compareStrings } from '../../shared/emerald/ordering.js'
@@ -59,6 +59,7 @@ export interface EmeraldIntelligenceModuleDeps {
   readonly attribution?: AttributionPort
   readonly limits?: LimitOverrides
   readonly timeoutMs?: number
+  readonly reviewRequired?: boolean
   readonly setTimer?: (fn: () => void, ms: number) => unknown
   readonly clearTimer?: (handle: unknown) => void
 }
@@ -80,6 +81,10 @@ function limitFrom(limits: LimitOverrides | undefined, key: string): number {
 
 function cpLength(value: string): number {
   return Array.from(value).length
+}
+
+function safeKeySegment(key: string): string {
+  return /^[A-Za-z0-9_.:-]{1,64}$/.test(key) ? key : '<redacted-key>'
 }
 
 function hasLoneSurrogate(value: string): boolean {
@@ -196,10 +201,11 @@ export class EmeraldIntelligenceModule {
     if (!isPlainObject(args)) return refuse('InvalidArgument', ctx, { field: '/', detail: 'expected arguments object' })
     const allowedSet = new Set(allowed)
     for (const key of Object.keys(args)) {
+      const shownKey = safeKeySegment(key)
       if (RESERVED_ARG_KEYS.has(key)) {
-        return refuse('UnknownField', ctx, { field: `/${key}`, detail: 'reserved authority/context/provenance key not allowed in business args' })
+        return refuse('UnknownField', ctx, { field: `/${shownKey}`, detail: 'reserved authority/context/provenance key not allowed in business args' })
       }
-      if (!allowedSet.has(key)) return refuse('UnknownField', ctx, { field: `/${key}`, detail: 'unrecognized key' })
+      if (!allowedSet.has(key)) return refuse('UnknownField', ctx, { field: `/${shownKey}`, detail: 'unrecognized key' })
     }
     for (const key of required) {
       if (!Object.prototype.hasOwnProperty.call(args, key) || args[key] === undefined) {
@@ -235,11 +241,32 @@ export class EmeraldIntelligenceModule {
     return mapped
   }
 
-  private shouldStage(ctx: Partial<ToolContext> | undefined, origin: ChangeOrigin): boolean {
+  private resolveStageDecision(
+    tool: string,
+    ctx: Partial<ToolContext> | undefined,
+    origin: ChangeOrigin,
+    cctx: CorrelationContext
+  ): Outcome<'stage' | 'direct'> {
+    const row = TOOL_BY_NAME.get(tool)
+    const canonicalGated = Boolean(row && row.reviewGated && GATED_TOOLS.includes(tool))
+    const applies = (APPLIES_TO_ORIGINS as readonly string[]).includes(origin)
+    if (!canonicalGated || !applies) return ok('direct')
     const review: any = (ctx as { review?: any } | undefined)?.review
-    if (review && review.stageRequired === true) return true
-    if (!review || review.policyEnabled !== true || review.reviewGated !== true) return false
-    return (APPLIES_TO_ORIGINS as readonly string[]).includes(origin)
+    const depEnabled = typeof this.deps.reviewRequired === 'boolean' ? this.deps.reviewRequired : undefined
+    if (depEnabled === undefined && (review === undefined || review === null)) {
+      return refuse('NotAuthorized', cctx, { field: '/review', detail: 'trusted review policy context required' })
+    }
+    if (depEnabled === true) return ok('stage')
+    if (review !== undefined && review !== null) {
+      if (typeof review !== 'object' || Array.isArray(review)) {
+        return refuse('SchemaMismatch', cctx, { field: '/review', detail: 'malformed review metadata' })
+      }
+      if (review.policyEnabled === true || review.stageRequired === true) return ok('stage')
+      if (review.policyEnabled !== false) {
+        return refuse('SchemaMismatch', cctx, { field: '/review/policyEnabled', detail: 'malformed review metadata' })
+      }
+    }
+    return ok('direct')
   }
 
   private actingPrincipalId(ctx: Partial<ToolContext> | undefined, fallbackTool: string): { readonly principalId: string; readonly transport: string; readonly tool: string } {
@@ -374,27 +401,51 @@ export class EmeraldIntelligenceModule {
         }
         limit = a.limit
       }
-      const ctxRecord = ctx as Partial<ToolContext>
       const project = await resolveProject(this.deps.store, pid.value, cctx)
       if (!project.ok) return this.fail(event, event, project.refusal.name, cctx, { subject: project.refusal.subject ?? pid.value, detail: project.refusal.detail })
-      let facts
-      try {
-        facts = await this.deps.store.readFacts({
-          wikiId: project.value.wikiId,
-          prefix: 'attribution:',
-          limit: limitFrom(this.deps.limits, 'MAX_SEARCH_TOP_K'),
-          correlationId: cctx.correlationId
-        })
-      } catch {
-        return this.fail(event, event, 'EngineError', cctx, { subject: pid.value, detail: 'fact read failed' })
+      const pageSize = limitFrom(this.deps.limits, 'MAX_SEARCH_TOP_K')
+      const maxScan = limitFrom(this.deps.limits, 'MAX_PROJECT_FILES')
+      const allFacts: FactView[] = []
+      const seenFactKeys = new Set<string>()
+      let offset = 0
+      let scannedPages = 0
+      while (allFacts.length < maxScan && scannedPages <= Math.max(1, Math.ceil(maxScan / Math.max(1, pageSize)))) {
+        scannedPages += 1
+        let facts
+        try {
+          facts = await this.deps.store.readFacts({
+            wikiId: project.value.wikiId,
+            prefix: 'attribution:',
+            limit: pageSize,
+            ...(offset > 0 ? { offset } : {}),
+            correlationId: cctx.correlationId
+          })
+        } catch {
+          return this.fail(event, event, 'EngineError', cctx, { subject: pid.value, detail: 'fact read failed' })
+        }
+        if (!facts.ok) return this.fail(event, event, facts.refusal.name, cctx, { subject: facts.refusal.subject ?? pid.value, field: facts.refusal.field, detail: facts.refusal.detail })
+        if (!Array.isArray(facts.value)) return this.fail(event, event, 'EngineError', cctx, { subject: pid.value, detail: 'malformed fact list' })
+        if (facts.value.length > pageSize) {
+          return this.fail(event, event, 'EngineError', cctx, { subject: pid.value, detail: 'fact list exceeds bound' })
+        }
+        let newCount = 0
+        for (const fact of facts.value) {
+          const key = typeof fact?.factKey === 'string' ? fact.factKey : ''
+          if (key.length > 0 && seenFactKeys.has(key)) continue
+          if (key.length > 0) seenFactKeys.add(key)
+          newCount += 1
+          allFacts.push(fact)
+          if (allFacts.length >= maxScan) break
+        }
+        if (facts.value.length < pageSize || newCount === 0) break
+        offset += facts.value.length
       }
-      if (!facts.ok) return this.fail(event, event, facts.refusal.name, cctx, { subject: facts.refusal.subject ?? pid.value, field: facts.refusal.field, detail: facts.refusal.detail })
-      if (!Array.isArray(facts.value)) return this.fail(event, event, 'EngineError', cctx, { subject: pid.value, detail: 'malformed fact list' })
-      if (facts.value.length > limitFrom(this.deps.limits, 'MAX_SEARCH_TOP_K')) {
-        return this.fail(event, event, 'EngineError', cctx, { subject: pid.value, detail: 'fact list exceeds bound' })
+      if (allFacts.length >= maxScan && seenFactKeys.size >= maxScan) {
+        // Bound is enforced; if more facts may exist we cannot guarantee complete filtered results.
+        // We stop at MAX_PROJECT_FILES scanned facts deterministically.
       }
       const records: Array<{ readonly factKey: string; readonly record: AttributionRecord }> = []
-      for (const fact of facts.value) {
+      for (const fact of allFacts) {
         const decoded = decodeAttributionRecord(fact, pid.value, cctx)
         if (!decoded.ok) {
           return this.fail(event, event, 'AttributionInvalid', cctx, {
@@ -413,11 +464,50 @@ export class EmeraldIntelligenceModule {
         compareStrings(x.factKey, y.factKey))
       const bounded = records.slice(0, limit).map((r) => r.record)
       this.logInfo(event, event, cctx, pid.value, `records=${bounded.length} limit=${limit}`)
-      void ctxRecord
       return ok(bounded)
     } catch {
       return this.fail(event, event, 'InternalError', cctx, { detail: 'attribution query failed' })
     }
+  }
+
+  private validateFactPostcondition(
+    event: string,
+    fact: unknown,
+    expected: {
+      readonly wikiId: string
+      readonly documentId: string
+      readonly factKey: string
+      readonly value: string
+      readonly citations: readonly FactCitation[]
+      readonly authorship: Authorship
+    },
+    cctx: CorrelationContext
+  ): Outcome<FactView> {
+    if (!isPlainObject(fact) || typeof fact.documentId !== 'string' || typeof fact.factKey !== 'string' ||
+        typeof fact.value !== 'string' || typeof fact.revision !== 'number' || !Number.isInteger(fact.revision) || fact.revision < 0 ||
+        !Array.isArray(fact.citations) || typeof fact.authorship !== 'string') {
+      return this.fail(event, event, 'EngineError', cctx, { subject: expected.factKey, detail: 'fact postcondition shape mismatch' })
+    }
+    if (fact.documentId !== expected.documentId || fact.wikiId !== expected.wikiId || fact.factKey !== expected.factKey ||
+        fact.value !== expected.value || fact.authorship !== expected.authorship) {
+      return this.fail(event, event, 'EngineError', cctx, { subject: expected.factKey, detail: 'fact postcondition mismatch' })
+    }
+    const want = expected.citations.map((c) => `${c.documentId}\u0000${c.nodeId ?? ''}`).sort(compareStrings)
+    const got: string[] = []
+    for (const c of fact.citations as unknown[]) {
+      if (!isPlainObject(c) || typeof c.documentId !== 'string') {
+        return this.fail(event, event, 'EngineError', cctx, { subject: expected.factKey, detail: 'fact postcondition citation malformed' })
+      }
+      if (c.nodeId !== undefined && typeof c.nodeId !== 'string') {
+        return this.fail(event, event, 'EngineError', cctx, { subject: expected.factKey, detail: 'fact postcondition citation malformed' })
+      }
+      got.push(`${c.documentId}\u0000${typeof c.nodeId === 'string' ? c.nodeId : ''}`)
+    }
+    got.sort(compareStrings)
+    if (got.length !== want.length || got.some((v, i) => v !== want[i])) {
+      return this.fail(event, event, 'EngineError', cctx, { subject: expected.factKey, detail: 'fact postcondition citations mismatch' })
+    }
+    return ok(fact as unknown as FactView)
   }
 
   private validateProposeArgs(args: unknown, cctx: CorrelationContext): Outcome<{
@@ -437,7 +527,7 @@ export class EmeraldIntelligenceModule {
     const evidence = a.evidence
     if (!isPlainObject(evidence)) return refuse('InvalidArgument', cctx, { field: '/evidence', detail: 'expected object' })
     for (const key of Object.keys(evidence)) {
-      if (!['kind', 'documentId', 'nodeId'].includes(key)) return refuse('UnknownField', cctx, { field: `/evidence/${key}`, detail: 'unrecognized key' })
+      if (!['kind', 'documentId', 'nodeId'].includes(key)) return refuse('UnknownField', cctx, { field: `/evidence/${safeKeySegment(key)}`, detail: 'unrecognized key' })
     }
     if (!Object.prototype.hasOwnProperty.call(evidence, 'kind') || evidence.kind === undefined) return refuse('MissingField', cctx, { field: '/evidence/kind', detail: 'required field missing' })
     if (!Object.prototype.hasOwnProperty.call(evidence, 'documentId') || evidence.documentId === undefined) return refuse('MissingField', cctx, { field: '/evidence/documentId', detail: 'required field missing' })
@@ -454,7 +544,7 @@ export class EmeraldIntelligenceModule {
     const segment = a.segment
     if (!isPlainObject(segment)) return refuse('InvalidArgument', cctx, { field: '/segment', detail: 'expected object' })
     for (const key of Object.keys(segment)) {
-      if (!['documentId', 'nodeId'].includes(key)) return refuse('UnknownField', cctx, { field: `/segment/${key}`, detail: 'unrecognized key' })
+      if (!['documentId', 'nodeId'].includes(key)) return refuse('UnknownField', cctx, { field: `/segment/${safeKeySegment(key)}`, detail: 'unrecognized key' })
     }
     for (const key of ['documentId', 'nodeId'] as const) {
       if (!Object.prototype.hasOwnProperty.call(segment, key) || segment[key] === undefined) {
@@ -577,7 +667,9 @@ export class EmeraldIntelligenceModule {
       const homeDocumentId = evidence.value.documentId
       const documentId = homeDocumentId
       const factCitations = toFactCitations(citations)
-      if (this.shouldStage(tctx, origin.value)) {
+      const stageDecision = this.resolveStageDecision(event, tctx, origin.value, cctx)
+      if (!stageDecision.ok) return this.fail(event, event, stageDecision.refusal.name, cctx, { field: stageDecision.refusal.field, detail: stageDecision.refusal.detail })
+      if (stageDecision.value === 'stage') {
         const staged = await this.stageFactReview({
           event,
           operation: event,
@@ -614,10 +706,16 @@ export class EmeraldIntelligenceModule {
         return this.fail(event, event, 'EngineError', cctx, { subject: factKey, detail: 'fact create failed' })
       }
       if (!created.ok) return this.fail(event, event, created.refusal.name, cctx, { subject: created.refusal.subject ?? factKey, field: created.refusal.field, detail: created.refusal.detail })
-      const fact = created.value
-      if (!fact || fact.factKey !== factKey || fact.value !== value || fact.documentId !== documentId) {
-        return this.fail(event, event, 'EngineError', cctx, { subject: factKey, detail: 'fact create postcondition mismatch' })
-      }
+      const checkedFact = this.validateFactPostcondition(event, created.value, {
+        wikiId: project.value.wikiId,
+        documentId,
+        factKey,
+        value,
+        citations: factCitations,
+        authorship: authorship.value
+      }, cctx)
+      if (!checkedFact.ok) return checkedFact as Outcome<never>
+      const fact = checkedFact.value
       emitEvent(this.events, 'emerald.attribution.updated', { projectId: a.projectId, factKey, documentId, tool: event }, { quiet: true })
       this.logInfo(event, event, cctx, factKey, `fact-created score=${matching.score} citations=${citations.length}`)
       return ok({ factKey, value, citations, fact: fact as FactView })
@@ -644,9 +742,15 @@ export class EmeraldIntelligenceModule {
     if (cpLength(a.factKey) > limitFrom(this.deps.limits, 'MAX_FACT_KEY_CHARS')) {
       return refuse('OversizeInput', cctx, { field: '/factKey', detail: 'factKey exceeds MAX_FACT_KEY_CHARS' })
     }
+    if (a.factKey.startsWith('attribution:')) {
+      return refuse('InvalidArgument', cctx, { field: '/factKey', detail: 'attribution fact-key namespace is reserved' })
+    }
     if (typeof a.value !== 'string') return refuse('InvalidArgument', cctx, { field: '/value', detail: 'value must be a string' })
     if (hasLoneSurrogate(a.value)) return refuse('InvalidArgument', cctx, { field: '/value', detail: 'value contains lone surrogate' })
     if (a.value.length === 0) return refuse('InvalidArgument', cctx, { field: '/value', detail: 'value must be non-empty' })
+    if (Buffer.byteLength(a.value, 'utf8') > limitFrom(this.deps.limits, 'MAX_GRAPH_PAYLOAD_BYTES')) {
+      return refuse('OversizeInput', cctx, { field: '/value', detail: 'value exceeds MAX_GRAPH_PAYLOAD_BYTES' })
+    }
     if (!Array.isArray(a.citations) || a.citations.length === 0) {
       return refuse('InvalidArgument', cctx, { field: '/citations', detail: 'citations must be a non-empty array' })
     }
@@ -658,7 +762,7 @@ export class EmeraldIntelligenceModule {
       const raw = a.citations[i]
       if (!isPlainObject(raw)) return refuse('InvalidArgument', cctx, { field: `/citations/${i}`, detail: 'expected citation object' })
       for (const key of Object.keys(raw)) {
-        if (key !== 'documentId' && key !== 'nodeId') return refuse('UnknownField', cctx, { field: `/citations/${i}/${key}`, detail: 'unrecognized key' })
+        if (key !== 'documentId' && key !== 'nodeId') return refuse('UnknownField', cctx, { field: `/citations/${i}/${safeKeySegment(key)}`, detail: 'unrecognized key' })
       }
       if (!Object.prototype.hasOwnProperty.call(raw, 'documentId') || raw.documentId === undefined) {
         return refuse('MissingField', cctx, { field: `/citations/${i}/documentId`, detail: 'required field missing' })
@@ -759,7 +863,9 @@ export class EmeraldIntelligenceModule {
       }
       const citations = dedupeCitations(resolvedCitations)
       const factCitations = toFactCitations(citations)
-      if (this.shouldStage(tctx, origin.value)) {
+      const stageDecision = this.resolveStageDecision(event, tctx, origin.value, cctx)
+      if (!stageDecision.ok) return this.fail(event, event, stageDecision.refusal.name, cctx, { field: stageDecision.refusal.field, detail: stageDecision.refusal.detail })
+      if (stageDecision.value === 'stage') {
         const staged = await this.stageFactReview({
           event,
           operation: event,
@@ -796,13 +902,19 @@ export class EmeraldIntelligenceModule {
         return this.fail(event, event, 'EngineError', cctx, { subject: a.factKey, detail: 'fact create failed' })
       }
       if (!created.ok) return this.fail(event, event, created.refusal.name, cctx, { subject: created.refusal.subject ?? a.factKey, field: created.refusal.field, detail: created.refusal.detail })
-      const fact = created.value
-      if (!fact || fact.factKey !== a.factKey || fact.value !== a.value || fact.documentId !== homeDocumentId) {
-        return this.fail(event, event, 'EngineError', cctx, { subject: a.factKey, detail: 'fact create postcondition mismatch' })
-      }
+      const checkedFact = this.validateFactPostcondition(event, created.value, {
+        wikiId: project.value.wikiId,
+        documentId: homeDocumentId,
+        factKey: a.factKey,
+        value: a.value,
+        citations: factCitations,
+        authorship: authorship.value
+      }, cctx)
+      if (!checkedFact.ok) return checkedFact as Outcome<never>
+      const fact = checkedFact.value
       emitEvent(this.events, 'emerald.attribution.updated', { projectId: a.projectId, factKey: a.factKey, documentId: homeDocumentId, tool: event }, { quiet: true })
       this.logInfo(event, event, cctx, a.factKey, `fact-created citations=${citations.length}`)
-      return ok(fact as FactView)
+      return ok(fact)
     } catch {
       return this.fail(event, event, 'InternalError', cctx, { detail: 'fact compile failed' })
     }
@@ -893,6 +1005,7 @@ export class EmeraldIntelligenceModule {
         mutates: row.mutates,
         uiAction: row.uiAction,
         minAiTier: row.minAiTier as never,
+        reviewGated: row.reviewGated,
         argSchema: this.argSchemaFor(tool) as never,
         handler: this.handlerFor(tool)
       })

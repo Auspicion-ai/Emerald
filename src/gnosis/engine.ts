@@ -95,7 +95,7 @@ export interface GnosisEngine {
   changes(input: { readonly cursor?: string; readonly limit: number }, ctx: CorrelationContext): Promise<Outcome<EngineChangeBatch>>
   query(input: { readonly query: string; readonly mode: string; readonly topK: number; readonly filters?: Record<string, unknown> }, ctx: CorrelationContext): Promise<Outcome<EngineQueryResult>>
   createFact(input: Record<string, unknown>, ctx: CorrelationContext): Promise<Outcome<EngineFactView>>
-  readFacts(wikiId: string, input: { readonly factKey?: string; readonly prefix?: string; readonly limit: number }, ctx: CorrelationContext): Promise<Outcome<readonly EngineFactView[]>>
+  readFacts(wikiId: string, input: { readonly factKey?: string; readonly prefix?: string; readonly limit: number; readonly offset?: number }, ctx: CorrelationContext): Promise<Outcome<readonly EngineFactView[]>>
   getOntology(ctx: CorrelationContext): Promise<Outcome<unknown>>
   ontologyPost(path: string, body: unknown, ctx: CorrelationContext): Promise<Outcome<unknown>>
 }
@@ -393,6 +393,7 @@ export function createHttpGnosisEngine(opts: HttpEngineOptions): GnosisEngine {
       }
       const params = new URLSearchParams({ limit: String(input.limit) })
       if (input.prefix !== undefined) params.set('prefix', input.prefix)
+      if (input.offset !== undefined) params.set('offset', String(input.offset))
       return call('GET', `/wikis/${encodeURIComponent(wikiId)}/facts?${params.toString()}`, undefined, ctx, { notFound: 'WikiNotFound' })
     },
     getOntology: (ctx) => call('GET', '/ontology', undefined, ctx),

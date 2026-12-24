@@ -21,6 +21,7 @@ export interface StoredSourceDoc {
 
 export interface StoredEvidenceDoc {
   documentId: string
+  wikiId: string
   revision: number
   title: string
   tags: string[]
@@ -35,6 +36,7 @@ export class FakeIntelligenceStore implements CodeStorePort {
   facts: FactView[] = []
   calls: Array<{ op: string; input: unknown }> = []
   flags = {
+    corruptCreateFact: undefined as undefined | 'value' | 'citations' | 'authorship' | 'wikiId' | 'documentId',
     failUnauthenticated: false,
     failQuery: false as false | string,
     failReadFacts: false as false | string,
@@ -98,12 +100,15 @@ export class FakeIntelligenceStore implements CodeStorePort {
     return ok(out)
   }
 
-  async readDocumentNode(input: { documentId: string; nodeId?: string; correlationId: string }) {
+  async readDocumentNode(input: { documentId: string; nodeId?: string; wikiId?: string; correlationId: string }) {
     this.calls.push({ op: 'readDocumentNode', input })
     if (this.flags.failUnauthenticated) return refuse('Unauthenticated', { correlationId: input.correlationId }, { subject: input.documentId, detail: 'host capability invalid' })
     if (this.flags.failReadDocumentNode) return refuse(this.flags.failReadDocumentNode as never, { correlationId: input.correlationId }, { subject: input.documentId })
     const doc = this.evidence.get(input.documentId)
     if (!doc) return refuse('DocumentNotFound', { correlationId: input.correlationId }, { subject: input.documentId })
+    if (input.wikiId !== undefined && doc.wikiId !== input.wikiId) {
+      return refuse('DocumentNotFound', { correlationId: input.correlationId }, { subject: input.documentId, field: 'wikiId', detail: 'document outside target wiki' })
+    }
     const wanted = input.nodeId ?? doc.defaultNodeId
     const node = doc.nodes.get(wanted)
     if (!node) return refuse('InvalidArgument', { correlationId: input.correlationId }, { subject: input.documentId, field: 'nodeId', detail: 'node not found' })
@@ -137,7 +142,8 @@ export class FakeIntelligenceStore implements CodeStorePort {
     if (input.factKey !== undefined) list = list.filter((f) => f.factKey === input.factKey)
     if (input.prefix !== undefined) list = list.filter((f) => f.factKey.startsWith(input.prefix!))
     const limit = input.limit ?? 50
-    return ok(list.slice(0, limit))
+    const offset = input.offset ?? 0
+    return ok(list.slice(offset, offset + limit))
   }
 
   async createFact(input: CreateFactInput) {
@@ -148,15 +154,16 @@ export class FakeIntelligenceStore implements CodeStorePort {
       return refuse('ConflictError', { correlationId: input.correlationId }, { subject: input.factKey })
     }
     this.createFactCounter += 1
+    const corruption = this.flags.corruptCreateFact
     const fact: FactView = {
-      documentId: input.documentId,
-      wikiId: input.wikiId,
+      documentId: corruption === 'documentId' ? 'doc-wrong' : input.documentId,
+      wikiId: corruption === 'wikiId' ? 'wiki-wrong' : input.wikiId,
       nodeId: `fact-node-${this.createFactCounter}`,
       factKey: input.factKey,
-      value: input.value,
+      value: corruption === 'value' ? `${input.value}-tampered` : input.value,
       revision: 1,
-      citations: input.citations.map((c) => ({ ...c })),
-      authorship: input.authorship,
+      citations: corruption === 'citations' ? [{ documentId: 'doc-b', nodeId: 'l:1' }] : input.citations.map((c) => ({ ...c })),
+      authorship: corruption === 'authorship' ? (input.authorship === 'Agent' ? 'Operator' : 'Agent') : input.authorship,
       updatedAt: FIXED_NOW
     }
     this.facts.push(fact)
@@ -215,11 +222,12 @@ export class FakeIntelligenceStore implements CodeStorePort {
     return v.value
   }
 
-  seedEvidence(docId: string, input: { title?: string; tags?: string[]; revision?: number; nodes: Array<{ nodeId: string; value: string | null; kind?: 'Content' | 'Fact' | 'Reference' | 'Community' }>; defaultNodeId?: string }) {
+  seedEvidence(docId: string, input: { title?: string; tags?: string[]; revision?: number; wikiId?: string; nodes: Array<{ nodeId: string; value: string | null; kind?: 'Content' | 'Fact' | 'Reference' | 'Community' }>; defaultNodeId?: string }) {
     const nodes = new Map<string, { nodeId: string; kind: 'Content' | 'Fact' | 'Reference' | 'Community'; value: string | null }>()
     for (const n of input.nodes) nodes.set(n.nodeId, { nodeId: n.nodeId, kind: n.kind ?? 'Content', value: n.value })
     const doc: StoredEvidenceDoc = {
       documentId: docId,
+      wikiId: input.wikiId ?? 'wiki-prj-0001',
       revision: input.revision ?? 1,
       title: input.title ?? docId,
       tags: input.tags ?? ['emerald:doc:evidence'],
@@ -317,6 +325,7 @@ export async function makeAiEnv(options: {
   attribution?: FakeAttributionPort
   embedding?: FakeEmbeddingPort
   limits?: Record<string, number | undefined>
+  reviewRequired?: boolean
 } = {}): Promise<AiTestEnv> {
   const clock = makeClock()
   const ids = makeIds()
@@ -355,6 +364,7 @@ export async function makeAiEnv(options: {
     logger: sink,
     embeddings: embedding,
     attribution,
+    ...(options.reviewRequired !== undefined ? { reviewRequired: options.reviewRequired } : {}),
     ...(options.limits ? { limits: options.limits } : {})
   })
   return { clock, ids, events, sink, records, store, graph, module, embedding, attribution, parseSource }
@@ -364,6 +374,7 @@ export function makeAgentHandle(label = 'agent'): InvocationHandle {
   return { opaque: Symbol(label) } as unknown as InvocationHandle
 }
 
+let intelligenceCtxSeq = 0
 export function makeIntelligenceCtx(overrides: {
   tool?: string
   origin?: 'llm' | 'mcp' | 'human'
@@ -379,6 +390,8 @@ export function makeIntelligenceCtx(overrides: {
   requestId?: string
   reviewActingAgent?: { principalId: string; transport: string; tool: string; correlationId: string }
 } = {}): McpToolContext & ToolContext {
+  intelligenceCtxSeq += 1
+  const defaultCorrelationId = `corr-ai-${String(intelligenceCtxSeq).padStart(4, '0')}`
   const tool = overrides.tool ?? 'emerald.attribution.propose'
   const origin = overrides.origin ?? 'llm'
   const policyEnabled = overrides.reviewRequired === true
@@ -406,10 +419,10 @@ export function makeIntelligenceCtx(overrides: {
         principalId: actor,
         transport,
         tool,
-        correlationId: overrides.correlationId ?? CORR
+        correlationId: overrides.correlationId ?? defaultCorrelationId
       }
     },
-    correlationId: overrides.correlationId ?? CORR,
+    correlationId: overrides.correlationId ?? defaultCorrelationId,
     requestId: overrides.requestId ?? REQ,
     tool,
     at: FIXED_NOW

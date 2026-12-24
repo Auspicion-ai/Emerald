@@ -54,6 +54,24 @@ function limitFrom(limits: LimitOverrides | undefined, key: string): number {
   return limitValue(key)
 }
 
+function deepCloneFreeze<T>(value: T): T {
+  const clone = JSON.parse(JSON.stringify(value)) as T
+  const walk = (v: unknown): void => {
+    if (v === null || typeof v !== 'object') return
+    if (Object.isFrozen(v)) return
+    Object.freeze(v)
+    if (Array.isArray(v)) {
+      for (const item of v) walk(item)
+    } else {
+      for (const key of Object.keys(v as Record<string, unknown>)) walk((v as Record<string, unknown>)[key])
+    }
+  }
+  walk(clone)
+  return clone
+}
+
+export { deepCloneFreeze }
+
 function mergeLines(lines: readonly number[]): ReviewHighlightRange[] {
   const sorted = [...new Set(lines.filter((n) => Number.isInteger(n) && n >= 1))].sort((a, b) => a - b)
   const out: ReviewHighlightRange[] = []
@@ -62,7 +80,6 @@ function mergeLines(lines: readonly number[]): ReviewHighlightRange[] {
     if (last && line <= last.endLine + 1) out[out.length - 1] = { startLine: last.startLine, endLine: line }
     else out.push({ startLine: line, endLine: line })
   }
-  if (out.length === 0) out.push({ startLine: 1, endLine: 1 })
   return out
 }
 
@@ -75,8 +92,9 @@ export function buildReviewTargets(
     const byDoc = new Map<string, { node: ResolvedNode; lines: number[] }>()
     for (const node of resolvedNodes) {
       const existing = byDoc.get(node.documentId)
-      if (existing) existing.lines.push(node.line)
-      else byDoc.set(node.documentId, { node, lines: [node.line] })
+      const line = typeof node.line === 'number' ? [node.line] : []
+      if (existing) existing.lines.push(...line)
+      else byDoc.set(node.documentId, { node, lines: line })
     }
     const maxTargets = limitFrom(limits, 'MAX_CASCADE_FILES')
     if (byDoc.size > maxTargets) {
@@ -88,6 +106,7 @@ export function buildReviewTargets(
       const node = info.node
       targets.push({
         documentId,
+        ...(typeof node.path === 'string' ? { path: node.path } : {}),
         baseRevision: node.baseRevision,
         graphHash: node.graphHash,
         candidateGraphHash: node.candidateGraphHash,
@@ -98,7 +117,7 @@ export function buildReviewTargets(
     if (targets.length === 0) {
       return refuse('InvalidArgument', ctx, { field: '/target', detail: 'at least one review target required' })
     }
-    return ok(targets)
+    return ok(deepCloneFreeze(targets))
   } catch {
     return refuse('InternalError', ctx, { field: '/target', detail: 'review target construction failed' })
   }
@@ -115,7 +134,7 @@ export function buildFactReviewCandidate(input: {
   readonly citations: readonly Citation[]
   readonly authorship: Authorship
 }): FactReviewCandidate {
-  return {
+  return deepCloneFreeze<FactReviewCandidate>({
     kind: 'pending-fact',
     schema: 'emerald-code-graph/1',
     tool: input.tool,
@@ -127,7 +146,7 @@ export function buildFactReviewCandidate(input: {
     citations: input.citations.map((c) => ({ documentId: c.documentId, nodeId: c.nodeId })),
     homeDocumentId: input.homeDocumentId,
     authorship: input.authorship
-  }
+  })
 }
 
 export function buildFactStageRequest(input: StageRequestBuildInput): Outcome<{ readonly payload: ReviewStageRequest; readonly targets: PendingReviewTarget[] }> {
@@ -172,12 +191,14 @@ export function buildFactStageRequest(input: StageRequestBuildInput): Outcome<{ 
       tool: input.tool,
       correlationId: input.correlationId
     }
+    const frozenCandidate = deepCloneFreeze(input.candidate)
+    const frozenTargets = deepCloneFreeze(targets.value)
     const payload: ReviewStageRequest = {
       projectId: input.projectId,
       origin: input.origin,
-      actingAgent,
-      target: targets.value,
-      candidateChange: input.candidate,
+      actingAgent: deepCloneFreeze(actingAgent),
+      target: frozenTargets,
+      candidateChange: frozenCandidate,
       createdAt,
       expiresAt,
       correlationId: input.correlationId,
@@ -185,7 +206,8 @@ export function buildFactStageRequest(input: StageRequestBuildInput): Outcome<{ 
     }
     const validated = validateReviewStageRequest(payload, corr)
     if (!validated.ok) return validated
-    return ok({ payload: validated.value, targets: targets.value })
+    const frozenPayload = deepCloneFreeze(validated.value)
+    return ok({ payload: frozenPayload, targets: frozenPayload.target })
   } catch {
     return refuse('InternalError', corr, { field: '/stageRequest', detail: 'stage request construction failed' })
   }
@@ -287,13 +309,7 @@ export class ReviewStageClient {
 
   onReply(payload: unknown): void {
     try {
-      if (!isPlainObject(payload)) {
-        if (this.pending.size === 1) {
-          const entry = [...this.pending.values()][0]!
-          this.failInternal(entry, '/stageReply', 'malformed stage reply')
-        }
-        return
-      }
+      if (!isPlainObject(payload)) return
       const rawCorrelation = payload.correlationId
       const entry = typeof rawCorrelation === 'string' ? this.pending.get(rawCorrelation) : undefined
       if (!entry) {
@@ -305,10 +321,16 @@ export class ReviewStageClient {
             }
           }
         }
-        if (typeof rawCorrelation === 'string' && this.completed.has(rawCorrelation)) return
-        if (this.pending.size === 1) {
-          const sole = [...this.pending.values()][0]!
-          this.failInternal(sole, '/correlationId', 'stage reply correlation mismatch')
+        // Unmatched/duplicate/late replies (including replies belonging to other subscribers on the shared bus)
+        // must not fail an unrelated pending request and never mutate state.
+        if (typeof rawCorrelation === 'string' && this.completed.has(rawCorrelation)) {
+          try {
+            this.deps.logger?.write({
+              level: 'warn', subsystem: 'ai-tooling', event: 'review.stageReply', operation: 'review.stageReply',
+              refusal: 'InternalError', correlationId: rawCorrelation, at: this.deps.clock.now(),
+              detail: 'duplicate or late stage reply ignored'
+            })
+          } catch { /* ignore */ }
         }
         return
       }
@@ -343,10 +365,7 @@ export class ReviewStageClient {
         targets: reply.targets
       }))
     } catch {
-      if (this.pending.size === 1) {
-        const entry = [...this.pending.values()][0]!
-        this.failInternal(entry, '/stageReply', 'malformed stage reply')
-      }
+      /* malformed replies for other subscribers must not fail unrelated pending requests */
     }
   }
 
@@ -361,13 +380,12 @@ export class ReviewStageClient {
         ...(ctx.requestId !== undefined ? { requestId: ctx.requestId } : {})
       }
       const correlationId = payload.correlationId
-      if (this.pending.has(correlationId)) {
-        resolve(refuse('InternalError', cctx, { field: '/correlationId', detail: 'duplicate correlation in flight' }))
+      if (this.pending.has(correlationId) || this.completed.has(correlationId)) {
+        resolve(refuse('InternalError', cctx, { field: '/correlationId', detail: 'duplicate or reused correlation id' }))
         return
       }
-      // Sequential calls may share a transport correlation id after the prior request settled;
-      // stale duplicate replies for the finalized generation are ignored by onReply.
-      this.completed.delete(correlationId)
+      const frozenPayload = deepCloneFreeze(payload)
+      const frozenTargets = deepCloneFreeze(targets)
       const timer = this.deps.setTimer
         ? this.deps.setTimer(() => {
             const entry = this.pending.get(correlationId)
@@ -381,7 +399,7 @@ export class ReviewStageClient {
         correlationId,
         ...(payload.requestId !== undefined ? { requestId: payload.requestId } : {}),
         ctx: cctx,
-        targets,
+        targets: frozenTargets,
         resolve,
         timer,
         done: false
@@ -392,7 +410,7 @@ export class ReviewStageClient {
           this.failInternal(entry, '/stageRequest', 'review event bus unavailable')
           return
         }
-        emitEvent(this.deps.events, 'emerald.review.stageRequest', payload)
+        emitEvent(this.deps.events, 'emerald.review.stageRequest', frozenPayload)
       } catch {
         this.failInternal(entry, '/stageRequest', 'stage publish failed')
       }

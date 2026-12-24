@@ -21,8 +21,8 @@ import { mapAuthorship } from '../../../src/shared/emerald/result.js'
 const ctx = { correlationId: 'corr-00000001' }
 
 describe('canonical loaders', () => {
-  it('loads canonical single sources and pins foundation 0.5.0', () => {
-    expect(CONTRACTS.foundation.hostRange).toBe('^0.5.0')
+  it('loads canonical single sources and pins foundation 0.6.0', () => {
+    expect(CONTRACTS.foundation.hostRange).toBe('^0.6.0')
     expect(CONTRACTS.foundation.hostCapabilityMinVersion).toContain('0.5.0')
     expect(REFUSAL_NAMES).toContain('Unauthenticated')
     expect(refusalMeta('Unauthenticated')?.logLevel).toBe('warn')

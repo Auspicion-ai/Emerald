@@ -50,6 +50,10 @@ function cpLength(value: string): number {
   return Array.from(value).length
 }
 
+function safeKeySegment(key: string): string {
+  return /^[A-Za-z0-9_.:-]{1,64}$/.test(key) ? key : '<redacted-key>'
+}
+
 function hasLoneSurrogate(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i)
@@ -66,10 +70,11 @@ export function validateSearchArgs(args: unknown, ctx: CorrelationContext, limit
   if (!isPlainObject(args)) return refuse('InvalidArgument', ctx, { field: '/', detail: 'expected arguments object' })
   const allowed = new Set(['projectId', 'query', 'topK', 'mode'])
   for (const key of Object.keys(args)) {
+    const shown = safeKeySegment(key)
     if (RESERVED_ARG_KEYS.has(key)) {
-      return refuse('UnknownField', ctx, { field: `/${key}`, detail: 'reserved authority/context/provenance key not allowed in business args' })
+      return refuse('UnknownField', ctx, { field: `/${shown}`, detail: 'reserved authority/context/provenance key not allowed in business args' })
     }
-    if (!allowed.has(key)) return refuse('UnknownField', ctx, { field: `/${key}`, detail: 'unrecognized key' })
+    if (!allowed.has(key)) return refuse('UnknownField', ctx, { field: `/${shown}`, detail: 'unrecognized key' })
   }
   if (!Object.prototype.hasOwnProperty.call(args, 'projectId') || args.projectId === undefined) {
     return refuse('MissingField', ctx, { field: '/projectId', detail: 'required field missing' })
@@ -174,6 +179,12 @@ export async function runSemanticSearch(
           typeof h.score !== 'number' || !Number.isFinite(h.score) || h.score < 0 || h.score > 1) {
         return refuse('EngineError', ctx, { subject: input.projectId, field: `/hits/${i}`, detail: 'malformed engine hit' })
       }
+      const hitAllowed = new Set(['documentId', 'nodeId', 'score', 'snippet', 'citation'])
+      for (const key of Object.keys(h)) {
+        if (!hitAllowed.has(key)) {
+          return refuse('EngineError', ctx, { subject: input.projectId, field: `/hits/${i}/${key}`, detail: 'unexpected engine hit field' })
+        }
+      }
       if (h.snippet !== undefined && typeof h.snippet !== 'string') {
         return refuse('EngineError', ctx, { subject: input.projectId, field: `/hits/${i}/snippet`, detail: 'malformed engine hit' })
       }
@@ -226,8 +237,8 @@ export async function runSemanticSearch(
       }
       const lineNode = (graph.lines ?? []).find((l) => l.id === citationNode)
       const bound = lineNode ? limitFrom(deps.limits, 'MAX_LINE_LENGTH_CHARS') : limitFrom(deps.limits, 'MAX_EMBEDDING_INPUT_CHARS')
-      const baseSnippet = typeof h.snippet === 'string' ? h.snippet : location.text
-      const snippet = Array.from(baseSnippet).slice(0, bound).join('')
+      // Snippet is always derived from the resolved node value (bounded display string), never trusted from the engine.
+      const snippet = Array.from(location.text).slice(0, bound).join('')
       hits.push({
         documentId: h.documentId,
         nodeId: citationNode,

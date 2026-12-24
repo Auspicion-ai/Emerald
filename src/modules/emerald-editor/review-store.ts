@@ -66,6 +66,18 @@ function isRequestId(value: unknown): value is string {
   return typeof value === 'string' && new RegExp(ID_PATTERNS.request).test(value)
 }
 
+function deepCloneFreeze<T>(value: T): T {
+  const clone = JSON.parse(JSON.stringify(value)) as T
+  const walk = (v: unknown): void => {
+    if (v === null || typeof v !== 'object' || Object.isFrozen(v)) return
+    Object.freeze(v)
+    if (Array.isArray(v)) for (const item of v) walk(item)
+    else for (const key of Object.keys(v as Record<string, unknown>)) walk((v as Record<string, unknown>)[key])
+  }
+  walk(clone)
+  return clone
+}
+
 export function normalizeStageRequestInput(
   value: unknown,
   clock: ClockPort,
@@ -195,8 +207,43 @@ export class ReviewStore {
       if (kind !== undefined && kind !== 'pending-fact' && kind !== 'fact') {
         return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/kind', detail: 'fact candidate kind mismatch' })
       }
-      if (typeof candidate.factKey !== 'string' || candidate.factKey.length === 0) {
-        return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/factKey', detail: 'fact candidate requires factKey' })
+      if (typeof candidate.factKey !== 'string' || candidate.factKey.length === 0 || candidate.factKey.length > limit(this.deps, 'MAX_FACT_KEY_CHARS')) {
+        return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/factKey', detail: 'fact candidate requires bounded factKey' })
+      }
+      if (typeof candidate.wikiId !== 'string' || candidate.wikiId.length === 0 || candidate.wikiId.length > 128) {
+        return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/wikiId', detail: 'fact candidate requires wikiId' })
+      }
+      if (typeof candidate.documentId !== 'string' || candidate.documentId.length === 0 || candidate.documentId.length > 128) {
+        return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/documentId', detail: 'fact candidate requires documentId' })
+      }
+      if (typeof candidate.value !== 'string' || candidate.value.length === 0) {
+        return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/value', detail: 'fact candidate requires non-empty value' })
+      }
+      if (!Array.isArray(candidate.citations) || candidate.citations.length === 0 || candidate.citations.length > limitValue('MAX_PROJECT_FILES')) {
+        return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/citations', detail: 'fact candidate requires bounded citations' })
+      }
+      for (let i = 0; i < candidate.citations.length; i += 1) {
+        const cite = candidate.citations[i]
+        if (!isPlainObject(cite)) {
+          return refuse('InvalidArgument', ctx, { subject: tool, field: `/candidateChange/citations/${i}`, detail: 'citation must be an object' })
+        }
+        for (const key of Object.keys(cite)) {
+          if (key !== 'documentId' && key !== 'nodeId') {
+            return refuse('UnknownField', ctx, { subject: tool, field: `/candidateChange/citations/${i}/${key}`, detail: 'unrecognized citation key' })
+          }
+        }
+        if (typeof cite.documentId !== 'string' || cite.documentId.length === 0 || cite.documentId.length > 128) {
+          return refuse('InvalidArgument', ctx, { subject: tool, field: `/candidateChange/citations/${i}/documentId` })
+        }
+        if (cite.nodeId !== undefined && (typeof cite.nodeId !== 'string' || cite.nodeId.length === 0 || cite.nodeId.length > 128)) {
+          return refuse('InvalidArgument', ctx, { subject: tool, field: `/candidateChange/citations/${i}/nodeId` })
+        }
+      }
+      if (candidate.homeDocumentId !== undefined && (typeof candidate.homeDocumentId !== 'string' || candidate.homeDocumentId.length === 0 || candidate.homeDocumentId.length > 128)) {
+        return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/homeDocumentId' })
+      }
+      if (candidate.authorship !== undefined && !['Agent', 'Operator', 'User'].includes(candidate.authorship as string)) {
+        return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/authorship' })
       }
     } else if (tool === 'emerald.refactor.apply') {
       if (kind !== undefined && kind !== 'staged-batch' && kind !== 'refactor-batch' && kind !== 'refactor' && kind !== 'refactor-cascade') {
@@ -311,8 +358,8 @@ export class ReviewStore {
         reviewId: reviewId.value,
         projectId: req.projectId,
         origin: req.origin,
-        actingAgent: { ...req.actingAgent },
-        target: req.target.map((t) => ({
+        actingAgent: deepCloneFreeze({ ...req.actingAgent }),
+        target: deepCloneFreeze(req.target.map((t) => ({
           documentId: t.documentId,
           ...(t.path !== undefined ? { path: t.path } : {}),
           baseRevision: t.baseRevision,
@@ -320,8 +367,8 @@ export class ReviewStore {
           candidateGraphHash: t.candidateGraphHash,
           highlightRanges: t.highlightRanges.map((r) => ({ startLine: r.startLine, endLine: r.endLine })),
           priorState: t.priorState
-        })),
-        candidateChange: req.candidateChange,
+        }))),
+        candidateChange: deepCloneFreeze(req.candidateChange),
         createdAt,
         expiresAt,
         status: 'pending'

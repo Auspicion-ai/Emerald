@@ -751,13 +751,17 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
   }
 
   async function routeReadDocumentNode(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
-    const c = closed(body, ['documentId', 'nodeId'], ['documentId'], ctx)
+    const c = closed(body, ['documentId', 'nodeId', 'wikiId'], ['documentId'], ctx)
     if (!c.ok) return c
     if (typeof body.documentId !== 'string' || body.documentId.length === 0) return refuse('InvalidArgument', ctx, { field: 'documentId' })
     if (body.nodeId !== undefined && (typeof body.nodeId !== 'string' || body.nodeId.length === 0)) return refuse('InvalidArgument', ctx, { field: 'nodeId' })
+    if (body.wikiId !== undefined && (typeof body.wikiId !== 'string' || body.wikiId.length === 0)) return refuse('InvalidArgument', ctx, { field: 'wikiId' })
     const docRes = await opts.engine.getDocument(body.documentId, ctx)
     if (!docRes.ok) return docRes
     const doc = docRes.value
+    if (typeof body.wikiId === 'string' && doc.wikiId !== body.wikiId) {
+      return refuse('DocumentNotFound', ctx, { subject: doc.documentId, field: 'wikiId', detail: 'document outside target wiki' })
+    }
     if (!doc.graph || !Array.isArray(doc.graph.nodes) || !Array.isArray(doc.graph.edges)) return refuse('GraphInvalid', ctx, { subject: doc.documentId, detail: 'document graph missing' })
     const nodes = doc.graph.nodes
     const wanted = (body.nodeId as string | undefined) ?? (nodes.some((n) => n.node_id === 'f:root') ? 'f:root' : nodes[0]?.node_id)
@@ -1588,7 +1592,7 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
   }
 
   async function routeReadFacts(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
-    const c = closed(body, ['wikiId', 'factKey', 'prefix', 'limit'], ['wikiId'], ctx)
+    const c = closed(body, ['wikiId', 'factKey', 'prefix', 'limit', 'offset'], ['wikiId'], ctx)
     if (!c.ok) return c
     if (typeof body.wikiId !== 'string' || body.wikiId.length === 0) return refuse('InvalidArgument', ctx, { field: 'wikiId' })
     if (body.factKey !== undefined && body.prefix !== undefined) return refuse('InvalidArgument', ctx, { field: 'prefix', detail: 'factKey and prefix are mutually exclusive' })
@@ -1604,7 +1608,10 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > limitValue('MAX_SEARCH_TOP_K')) {
       return refuse('ValueOutOfRange', ctx, { field: 'limit' })
     }
-    const res = await opts.engine.readFacts(body.wikiId, { ...(typeof body.factKey === 'string' ? { factKey: body.factKey } : {}), ...(typeof body.prefix === 'string' ? { prefix: body.prefix } : {}), limit }, ctx)
+    if (body.offset !== undefined && (typeof body.offset !== 'number' || !Number.isInteger(body.offset) || body.offset < 0 || body.offset > limitValue('MAX_PROJECT_FILES'))) {
+      return refuse('ValueOutOfRange', ctx, { field: 'offset' })
+    }
+    const res = await opts.engine.readFacts(body.wikiId, { ...(typeof body.factKey === 'string' ? { factKey: body.factKey } : {}), ...(typeof body.prefix === 'string' ? { prefix: body.prefix } : {}), limit, ...(typeof body.offset === 'number' ? { offset: body.offset } : {}) }, ctx)
     if (!res.ok) return res
     if (!Array.isArray(res.value)) return refuse('EngineError', ctx, { detail: 'malformed fact list' })
     if (res.value.length > limit) return refuse('EngineError', ctx, { detail: 'fact list exceeds limit' })

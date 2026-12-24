@@ -2,7 +2,7 @@
 
 - **Requester:** Emerald (`editor-ui`/`gnosis-store`/`oracle-harness` live verification; FR-FOUNDATION-01 follow-on)
 - **Owner requested:** `provident-electron` foundation host / battery harness
-- **Status:** OPEN FOUNDATION TEST-SEAM REQUEST — `provident-electron` `^0.5.0` supplies the production host-capability runtime and control channel, but Emerald's live Electron/Playwright legs need deterministic test-side access to those lifecycle surfaces to close integration cases against the real host rather than a fake seam.
+- **Status:** OPEN FOUNDATION TEST-SEAM REQUEST — `provident-electron` `^0.6.0` supplies the production host-capability runtime/control channel, capability-ring rotation, `service-status`, trusted invocation context fields, and renderer event view/`render-refused`, but still does not expose the documented test-only battery seam; Emerald's live Electron/Playwright legs need deterministic test-side access to those lifecycle surfaces to close integration cases against the real host rather than a fake seam.
 
 ## 1. Problem
 
@@ -39,7 +39,7 @@ Emerald continues to prove capability/revocation/key predicate logic with its ca
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
-- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.5.0`; Gnosis service `http://127.0.0.1:3789`.
+- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
 - **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.

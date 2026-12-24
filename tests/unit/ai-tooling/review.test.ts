@@ -116,13 +116,15 @@ describe('ai-tooling D-23 review staging', () => {
     expect(pResult.status).toBe('review-required')
     expect(pResult.reviewId).toMatch(/^rev-[a-f0-9]{16,64}$/)
     expect(pResult.highlights).toEqual([
-      { documentId: 'doc-a', ranges: [{ startLine: 1, endLine: 1 }] },
-      { documentId: 'doc-spec', ranges: [{ startLine: 1, endLine: 1 }] }
+      { documentId: 'doc-a', path: 'src/a.ts', ranges: [{ startLine: 1, endLine: 1 }] },
+      { documentId: 'doc-spec', path: 'specs/feature.md', ranges: [] }
     ])
-    expect(Object.keys(pResult.highlights[0])).toEqual(['documentId', 'ranges'])
+    expect(Object.keys(pResult.highlights[0]).sort()).toEqual(['documentId', 'path', 'ranges'])
     expect(Object.keys(pResult.highlights[0].ranges[0]).sort()).toEqual(['endLine', 'startLine'])
     expect(Array.isArray(pResult.targets)).toBe(true)
     expect(pResult.targets.every((t: any) => t.priorState === 'absent' && Array.isArray(t.highlightRanges))).toBe(true)
+    expect(pResult.targets.find((t: any) => t.documentId === 'doc-a')).toMatchObject({ path: 'src/a.ts', highlightRanges: [{ startLine: 1, endLine: 1 }] })
+    expect(pResult.targets.find((t: any) => t.documentId === 'doc-spec')).toMatchObject({ path: 'specs/feature.md', highlightRanges: [] })
 
     const compiled = await env.module.compileFact(compileWith({ factKey: 'fact-staged-1' }), makeIntelligenceCtx({ tool: 'emerald.fact.compile', origin: 'mcp', reviewRequired: true }))
     expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
@@ -137,7 +139,7 @@ describe('ai-tooling D-23 review staging', () => {
     const stageRequests = env.events.events('emerald.review.stageRequest') as ReviewStageRequest[]
     expect(stageRequests.length).toBe(2)
     for (const req of stageRequests) {
-      expect(validateReviewStageRequest(req, { correlationId: CORR }).ok).toBe(true)
+      expect(validateReviewStageRequest(req, { correlationId: req.correlationId }).ok).toBe(true)
       expect(req.createdAt).toBe(FIXED_NOW)
       expect(Date.parse(req.expiresAt) - Date.parse(req.createdAt)).toBe(limitValue('MAX_PENDING_REVIEW_AGE_MS'))
       expect(req.actingAgent.principalId).toBe('agent-http')
@@ -248,7 +250,7 @@ describe('ai-tooling D-23 review staging', () => {
     })
     const node = {
       citation: { documentId: 'doc-a', nodeId: 'l:2' }, documentId: 'doc-a', nodeId: 'l:2', line: 1, text: 'x',
-      isSource: true, baseRevision: 1, graphHash: 'a'.repeat(64), candidateGraphHash: 'a'.repeat(64), documentRevision: 1
+      isSource: true, path: 'src/a.ts', baseRevision: 1, graphHash: 'a'.repeat(64), candidateGraphHash: 'a'.repeat(64), documentRevision: 1
     }
     const baseInput = {
       projectId: 'prj-0001', wikiId: 'wiki-prj-0001', tool: 'emerald.fact.compile', origin: 'mcp' as const,
@@ -265,7 +267,10 @@ describe('ai-tooling D-23 review staging', () => {
     if (validBuilt.ok) {
       expect(validateReviewStageRequest(validBuilt.value.payload, { correlationId: CORR }).ok).toBe(true)
       expect(validBuilt.value.payload.target[0]!.priorState).toBe('absent')
-      expect(validBuilt.value.payload.target[0]!.path).toBeUndefined()
+      expect(validBuilt.value.payload.target[0]!.path).toBe('src/a.ts')
+      expect(Object.isFrozen(validBuilt.value.payload)).toBe(true)
+      expect(Object.isFrozen(validBuilt.value.payload.candidateChange)).toBe(true)
+      expect(Object.isFrozen(validBuilt.value.payload.target[0])).toBe(true)
     }
   })
 
@@ -277,7 +282,7 @@ describe('ai-tooling D-23 review staging', () => {
       { name: 'non-array targets', mutate: (r) => ({ ...r, targets: {} }) },
       { name: 'mismatched correlation', mutate: (r) => ({ ...r, correlationId: 'corr-other-9999' }) },
       { name: 'mismatched requestId', mutate: (r) => ({ ...r, requestId: 'req-other-9999' }) },
-      { name: 'malformed object', mutate: () => 'not-an-object' }
+      { name: 'malformed object', mutate: (r) => ({ correlationId: r.correlationId }) }
     ]
     for (const c of malformedCases) {
       const env = await makeAiEnv()
@@ -301,9 +306,14 @@ describe('ai-tooling D-23 review staging', () => {
     // Duplicate/late reply was ignored; no second result or staging mutation.
     expect(dupEnv.events.events('emerald.review.stageRequest').length).toBe(1)
     expect(dupEnv.store.calls.filter((c) => c.op === 'createFact').length).toBe(0)
-    // A late/duplicate reply after completion is ignored; a new sequential call starts a new generation.
+    // Completed correlation ids are single-use: reuse is refused before publication.
+    const reuse = await dupEnv.module.proposeAttribution(proposeWith({ segment: { documentId: 'doc-a', nodeId: 'l:3' } }), makeIntelligenceCtx({ tool: 'emerald.attribution.propose', origin: 'llm', reviewRequired: true, correlationId: 'corr-dup-0001' }))
+    expect(!reuse.ok && reuse.refusal.name).toBe('InternalError')
+    expect(dupEnv.events.events('emerald.review.stageRequest').length).toBe(1)
+    // A fresh correlation starts a new request; a late reply for the completed id and a scalar malformed bus frame do not fail it.
     dupEnv.events.emit('emerald.review.stageReply', { ok: true, status: 'review-required', reviewId: 'rev-dddddddddddddddd', highlights: [], targets: [], expiresAt: FIXED_NOW, correlationId: 'corr-dup-0001' }, { quiet: true })
-    const next = await dupEnv.module.proposeAttribution(proposeWith({ segment: { documentId: 'doc-a', nodeId: 'l:3' } }), makeIntelligenceCtx({ tool: 'emerald.attribution.propose', origin: 'llm', reviewRequired: true, correlationId: 'corr-dup-0001' }))
+    dupEnv.events.emit('emerald.review.stageReply', 'not-an-object', { quiet: true })
+    const next = await dupEnv.module.proposeAttribution(proposeWith({ segment: { documentId: 'doc-a', nodeId: 'l:3' } }), makeIntelligenceCtx({ tool: 'emerald.attribution.propose', origin: 'llm', reviewRequired: true, correlationId: 'corr-dup-0002' }))
     expect(next.ok).toBe(true)
     expect(dupEnv.events.events('emerald.review.stageRequest').length).toBe(2)
   })
@@ -478,5 +488,122 @@ describe('ai-tooling D-23 review staging', () => {
     expect(approved.ok, JSON.stringify(approved)).toBe(true)
     expect(env.store.calls.filter((c) => c.op === 'approvePendingFact').length).toBe(1)
     expect(env.store.facts.some((f) => f.factKey.startsWith('attribution:prj-0001:'))).toBe(true)
+  })
+
+  it('isolates concurrent and cross-subscriber stage replies on the shared event bus', async () => {
+    const env = await makeAiEnv()
+    const requests: any[] = []
+    let notify: (() => void) | undefined
+    env.events.on('emerald.review.stageRequest', (payload: any) => {
+      requests.push(payload)
+      if (requests.length === 2 && notify) { const n = notify; notify = undefined; n() }
+    })
+    const p1 = env.module.compileFact(compileWith({ factKey: 'conc-1' }), makeIntelligenceCtx({ tool: 'emerald.fact.compile', origin: 'mcp', reviewRequired: true, correlationId: 'corr-conc-0001' }))
+    const p2 = env.module.compileFact(compileWith({ factKey: 'conc-2' }), makeIntelligenceCtx({ tool: 'emerald.fact.compile', origin: 'mcp', reviewRequired: true, correlationId: 'corr-conc-0002' }))
+    if (requests.length < 2) await new Promise<void>((resolve) => { notify = resolve })
+    expect(requests.length).toBe(2)
+    // A valid reply belonging to another subscriber/request must not fail pending AI requests.
+    env.events.emit('emerald.review.stageReply', {
+      ok: true, status: 'review-required', reviewId: 'rev-eeeeeeeeeeeeeeee',
+      highlights: [], targets: [requests[0].target[0]], expiresAt: FIXED_NOW,
+      correlationId: 'corr-other-9999', requestId: 'req-other-9999'
+    }, { quiet: true })
+    env.events.emit('emerald.review.stageReply', 'malformed-scalar', { quiet: true })
+    const replyFor = (payload: any, reviewId: string) => ({
+      ok: true, status: 'review-required', reviewId,
+      highlights: payload.target.map((x: any) => ({ documentId: x.documentId, ...(x.path ? { path: x.path } : {}), ranges: x.highlightRanges })),
+      targets: payload.target, expiresAt: payload.expiresAt,
+      correlationId: payload.correlationId, ...(payload.requestId ? { requestId: payload.requestId } : {})
+    })
+    env.events.emit('emerald.review.stageReply', replyFor(requests[1], 'rev-bbbbbbbbbbbbbbbb'), { quiet: true })
+    env.events.emit('emerald.review.stageReply', replyFor(requests[0], 'rev-aaaaaaaaaaaaaaaa'), { quiet: true })
+    const [r1, r2] = await Promise.all([p1, p2])
+    expect(r1.ok && (r1.value as any).reviewId).toBe('rev-aaaaaaaaaaaaaaaa')
+    expect(r2.ok && (r2.value as any).reviewId).toBe('rev-bbbbbbbbbbbbbbbb')
+    expect(env.store.calls.filter((c) => c.op === 'createFact').length).toBe(0)
+    expect(env.events.events('emerald.review.stageRequest').length).toBe(2)
+  })
+
+  it('revalidates fact citations/target revisions at approval and marks stale on drift or missing evidence', async () => {
+    const env = await makeAiEnv()
+    const { actions, store } = makeReviewEnv(env)
+    const staged = await env.module.compileFact(compileWith({ factKey: 'fact-drift' }), makeIntelligenceCtx({ tool: 'emerald.fact.compile', origin: 'mcp', reviewRequired: true }))
+    expect(staged.ok).toBe(true)
+    if (!staged.ok) return
+    env.store.docs.get('doc-a')!.revision = 2
+    const drift = await actions.approve({ reviewId: (staged.value as any).reviewId }, makeReviewCtx({ tool: 'emerald.review.approve' }))
+    expect(!drift.ok && drift.refusal.name).toBe('ConflictError')
+    expect(env.store.calls.filter((c) => c.op === 'approvePendingFact').length).toBe(0)
+    expect(env.store.facts.length).toBe(0)
+    expect(store.list({ status: 'stale' }).rows.some((r) => r.reviewId === (staged.value as any).reviewId && r.candidateChange === null)).toBe(true)
+
+    const env2 = await makeAiEnv()
+    const { actions: actions2 } = makeReviewEnv(env2)
+    const proposed = await env2.module.proposeAttribution(proposeWith(), makeIntelligenceCtx({ tool: 'emerald.attribution.propose', origin: 'llm', reviewRequired: true }))
+    expect(proposed.ok).toBe(true)
+    if (!proposed.ok) return
+    env2.store.evidence.delete('doc-spec')
+    const missing = await actions2.approve({ reviewId: (proposed.value as any).reviewId }, makeReviewCtx({ tool: 'emerald.review.approve' }))
+    expect(!missing.ok && missing.refusal.name).toBe('ConflictError')
+    expect(env2.store.calls.filter((c) => c.op === 'approvePendingFact').length).toBe(0)
+  })
+
+  it('freezes outbound candidates and clones staged requests so post-publish mutation cannot tamper pending facts', async () => {
+    const env = await makeAiEnv()
+    const { store } = makeReviewEnv(env)
+    const target = {
+      documentId: 'doc-a', path: 'src/a.ts', baseRevision: 1, graphHash: 'a'.repeat(64), candidateGraphHash: 'a'.repeat(64),
+      highlightRanges: [{ startLine: 1, endLine: 1 }], priorState: 'absent' as const
+    }
+    const req: any = {
+      projectId: 'prj-0001', origin: 'mcp',
+      actingAgent: { principalId: 'agent-http', transport: 'http', tool: 'emerald.fact.compile', correlationId: 'corr-freeze-0001' },
+      target: [target],
+      candidateChange: { kind: 'pending-fact', wikiId: 'wiki-prj-0001', documentId: 'doc-a', factKey: 'fact-freeze', value: 'original', citations: [{ documentId: 'doc-a', nodeId: 'l:2' }] },
+      createdAt: FIXED_NOW, expiresAt: '2026-01-01T01:00:00.000Z', correlationId: 'corr-freeze-0001'
+    }
+    const staged = store.stage(req)
+    expect(staged.ok).toBe(true)
+    if (!staged.ok) return
+    req.candidateChange.value = 'tampered'
+    req.target[0].baseRevision = 99
+    const got = store.get(staged.value.reviewId, { correlationId: CORR })
+    expect(got.ok).toBe(true)
+    if (got.ok) {
+      expect((got.value.candidateChange as any).value).toBe('original')
+      expect(got.value.target[0]!.baseRevision).toBe(1)
+      expect(Object.isFrozen(got.value.candidateChange)).toBe(true)
+      expect(Object.isFrozen(got.value.target[0])).toBe(true)
+    }
+  })
+
+  it('rejects multi-fact same-project bulk groups before any commit', async () => {
+    const env = await makeAiEnv()
+    const { actions, store } = makeReviewEnv(env)
+    const a = await env.module.compileFact(compileWith({ factKey: 'bulk-f1' }), makeIntelligenceCtx({ tool: 'emerald.fact.compile', origin: 'mcp', reviewRequired: true }))
+    const b = await env.module.compileFact(compileWith({ factKey: 'bulk-f2' }), makeIntelligenceCtx({ tool: 'emerald.fact.compile', origin: 'mcp', reviewRequired: true }))
+    expect(a.ok && b.ok).toBe(true)
+    const ids = [a, b].map((x) => (x as any).value.reviewId as string)
+    const out = await actions.bulk({ bulkAction: 'approve-all', filter: {}, reviewIdSnapshot: ids, expectedCount: 2 }, makeReviewCtx({ tool: 'emerald.review.bulk' }))
+    expect(!out.ok && out.refusal.name).toBe('OperationUnsupported')
+    expect(env.store.calls.filter((c) => c.op === 'approvePendingFact').length).toBe(0)
+    expect(store.pendingCount()).toBe(2)
+  })
+
+  it('fails closed without trusted review metadata and stages when operator setting enables review', async () => {
+    const env = await makeAiEnv()
+    const ctx = makeIntelligenceCtx({ tool: 'emerald.attribution.propose', origin: 'llm', reviewRequired: true })
+    const noReview = { ...ctx, review: undefined } as any
+    const out = await env.module.proposeAttribution(proposeWith(), noReview)
+    expect(!out.ok && out.refusal.name).toBe('NotAuthorized')
+    expect(env.store.calls.filter((c) => c.op === 'createFact').length).toBe(0)
+
+    const env2 = await makeAiEnv({ reviewRequired: true })
+    attachValidReply(env2)
+    const staleCtx = makeIntelligenceCtx({ tool: 'emerald.fact.compile', origin: 'mcp', reviewRequired: false })
+    const staged = await env2.module.compileFact(compileWith({ factKey: 'fact-setting-stage' }), staleCtx)
+    expect(staged.ok, JSON.stringify(staged)).toBe(true)
+    expect(staged.ok && (staged.value as any).status).toBe('review-required')
+    expect(env2.store.calls.filter((c) => c.op === 'createFact').length).toBe(0)
   })
 })

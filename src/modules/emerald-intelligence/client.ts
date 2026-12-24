@@ -102,21 +102,54 @@ export class EmeraldIntelligenceClient {
   }
 
   renderAttributionPane(records: readonly AttributionRecord[] | null = this.records, state: AttributionPaneState = this.paneState): Outcome<ProvidentForest> {
-    if (records !== this.records) this.records = records === null ? null : [...records]
-    this.paneState = state
-    const forest = authorAttributionPane(records, state)
-    const out = this.authorPane('pane-emerald-attribution', forest)
-    if (out.ok) this.lastPane = forest
+    let out: Outcome<ProvidentForest>
+    try {
+      if (records !== this.records) this.records = records === null ? null : [...records]
+      this.paneState = state
+      const forest = authorAttributionPane(records, state)
+      out = this.authorPane('pane-emerald-attribution', forest)
+      if (out.ok) this.lastPane = forest
+    } catch {
+      out = this.renderFail('pane', { correlationId: 'intelligence-client-render' }, 'pane-emerald-attribution', 'render-foreign')
+    }
     return out
   }
 
+  private validSearchResultForRender(result: unknown): result is SemanticSearchResult {
+    if (result === null || result === undefined) return true
+    if (typeof result !== 'object' || Array.isArray(result)) return false
+    const r = result as any
+    if (!Array.isArray(r.hits)) return false
+    for (const hit of r.hits) {
+      if (!hit || typeof hit !== 'object' || Array.isArray(hit)) return false
+      if (typeof hit.documentId !== 'string' || hit.documentId.length === 0 || hit.documentId.length > 128) return false
+      if (typeof hit.nodeId !== 'string' || hit.nodeId.length === 0 || hit.nodeId.length > 128) return false
+      if (typeof hit.score !== 'number' || !Number.isFinite(hit.score) || hit.score < 0 || hit.score > 1) return false
+      if (hit.snippet !== undefined && typeof hit.snippet !== 'string') return false
+      if (!hit.citation || typeof hit.citation !== 'object' || Array.isArray(hit.citation)) return false
+      if (typeof hit.citation.documentId !== 'string' || typeof hit.citation.nodeId !== 'string') return false
+    }
+    return true
+  }
+
   renderSearchStage(result: SemanticSearchResult | null = this.lastSearch, query: string = this.lastQuery, refusal: Refusal | null = this.lastRefusal): Outcome<ProvidentForest> {
-    this.lastQuery = query
-    this.lastSearch = result
-    this.lastRefusal = refusal
-    const forest = authorSearchStage({ query, result, refusal })
-    const out = this.authorStage('stage-emerald-search', forest)
-    if (out.ok) this.lastStage = forest
+    const ctx = { correlationId: 'intelligence-client-render' }
+    if (!this.validSearchResultForRender(result)) {
+      return this.renderFail('stage', ctx, 'stage-emerald-search', 'render-foreign')
+    }
+    let out: Outcome<ProvidentForest>
+    try {
+      const forest = authorSearchStage({ query: typeof query === 'string' ? query : '', result, refusal })
+      out = this.authorStage('stage-emerald-search', forest)
+      if (out.ok) {
+        this.lastQuery = typeof query === 'string' ? query : ''
+        this.lastSearch = result
+        this.lastRefusal = refusal
+        this.lastStage = forest
+      }
+    } catch {
+      out = this.renderFail('stage', ctx, 'stage-emerald-search', 'render-foreign')
+    }
     return out
   }
 
@@ -133,27 +166,46 @@ export class EmeraldIntelligenceClient {
   }
 
   async search(args: { projectId: string; query: string; topK?: number; mode?: string }): Promise<Outcome<SemanticSearchResult | null>> {
+    const querySafe = args && typeof args === 'object' && typeof args.query === 'string' ? args.query : ''
     try {
       const result = await Promise.resolve(this.deps.call?.('emerald.search.semantic', args))
       if (result && typeof result === 'object' && (result as { ok?: unknown }).ok === false) {
         this.lastRefusal = (result as { refusal: Refusal }).refusal
         this.lastSearch = null
-        this.renderSearchStage(null, args.query, this.lastRefusal)
+        this.renderSearchStage(null, querySafe, this.lastRefusal)
         return { ok: false, refusal: this.lastRefusal }
       }
       if (result && typeof result === 'object' && (result as { ok?: unknown }).ok === true) {
-        this.lastSearch = (result as { value: SemanticSearchResult }).value
+        const value = (result as { value: SemanticSearchResult }).value
+        if (!this.validSearchResultForRender(value)) {
+          const malformed = refuse('InvalidState', { correlationId: 'intelligence-client-search' }, { field: 'result', detail: 'malformed search result' })
+          this.lastRefusal = malformed.refusal
+          this.logClientRefusal('emerald.search.semantic', malformed.refusal)
+          this.renderSearchStage(null, querySafe, malformed.refusal)
+          return malformed
+        }
+        this.lastSearch = value
         this.lastRefusal = null
-        this.renderSearchStage(this.lastSearch, args.query, null)
+        this.renderSearchStage(this.lastSearch, querySafe, null)
         return ok(this.lastSearch)
       }
       return ok(null)
     } catch {
       const out = refuse('InternalError', { correlationId: 'intelligence-client-search' }, { detail: 'search call failed' })
       this.lastRefusal = out.refusal
-      this.renderSearchStage(null, args.query, out.refusal)
+      this.logClientRefusal('emerald.search.semantic', out.refusal)
+      this.renderSearchStage(null, querySafe, out.refusal)
       return out
     }
+  }
+
+  private logClientRefusal(event: string, refusal: Refusal): void {
+    try {
+      this.deps.logger?.write(redactRecord({
+        level: 'warn', subsystem: 'ai-tooling', event, operation: event, refusal: refusal.name,
+        correlationId: refusal.correlationId, at: this.deps.clock.now(), ...(refusal.field ? { field: refusal.field } : {}), detail: refusal.detail ?? 'client operation failed'
+      }))
+    } catch { /* ignore */ }
   }
 
   async queryAttribution(args: { projectId: string; evidenceKind?: string; evidenceDocumentId?: string; limit?: number }): Promise<Outcome<AttributionRecord[] | null>> {
@@ -165,7 +217,14 @@ export class EmeraldIntelligenceClient {
         return { ok: false, refusal: this.lastRefusal }
       }
       if (result && typeof result === 'object' && (result as { ok?: unknown }).ok === true) {
-        this.records = (result as { value: AttributionRecord[] }).value
+        const records = (result as { value: AttributionRecord[] }).value
+        if (!Array.isArray(records)) {
+          const malformed = refuse('InvalidState', { correlationId: 'intelligence-client-query' }, { field: 'result', detail: 'malformed attribution result' })
+          this.lastRefusal = malformed.refusal
+          this.logClientRefusal('emerald.attribution.query', malformed.refusal)
+          return malformed
+        }
+        this.records = records
         this.lastRefusal = null
         this.renderAttributionPane(this.records, {})
         return ok(this.records)
@@ -174,6 +233,7 @@ export class EmeraldIntelligenceClient {
     } catch {
       const out = refuse('InternalError', { correlationId: 'intelligence-client-query' }, { detail: 'attribution query call failed' })
       this.lastRefusal = out.refusal
+      this.logClientRefusal('emerald.attribution.query', out.refusal)
       return out
     }
   }

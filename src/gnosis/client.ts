@@ -534,16 +534,17 @@ export class GnosisCodeStore implements CodeStorePort {
     return ok(out)
   }
 
-  async readDocumentNode(input: { documentId: string; nodeId?: string; correlationId: string }): Promise<Outcome<DocumentNodeView>> {
+  async readDocumentNode(input: { documentId: string; nodeId?: string; wikiId?: string; correlationId: string }): Promise<Outcome<DocumentNodeView>> {
     const ctx: CorrelationContext = { correlationId: input?.correlationId ?? 'unknown' }
     if (!isPlainObject(input)) return refuse('InvalidArgument', ctx, { field: '/' })
-    const c = closed(input, ['documentId', 'nodeId', 'correlationId'], ['documentId', 'correlationId'], ctx)
+    const c = closed(input, ['documentId', 'nodeId', 'wikiId', 'correlationId'], ['documentId', 'correlationId'], ctx)
     if (!c.ok) return c
     const corr = validateCorr(input, ctx)
     if (!corr.ok) return corr
     if (typeof input.documentId !== 'string' || input.documentId.length === 0) return refuse('InvalidArgument', ctx, { field: 'documentId' })
     if (input.nodeId !== undefined && (typeof input.nodeId !== 'string' || input.nodeId.length === 0 || input.nodeId.length > 256)) return refuse('InvalidArgument', ctx, { field: 'nodeId' })
-    const res = await this.invoke<unknown>('readDocumentNode', '/emerald-store/read-document-node', { documentId: input.documentId, ...(input.nodeId !== undefined ? { nodeId: input.nodeId } : {}) }, { correlationId: corr.value })
+    if (input.wikiId !== undefined && (typeof input.wikiId !== 'string' || input.wikiId.length === 0 || input.wikiId.length > 128)) return refuse('InvalidArgument', ctx, { field: 'wikiId' })
+    const res = await this.invoke<unknown>('readDocumentNode', '/emerald-store/read-document-node', { documentId: input.documentId, ...(input.nodeId !== undefined ? { nodeId: input.nodeId } : {}), ...(input.wikiId !== undefined ? { wikiId: input.wikiId } : {}) }, { correlationId: corr.value })
     if (!res.ok) return res
     const v = res.value
     if (!isPlainObject(v) || typeof v.documentId !== 'string' || typeof v.revision !== 'number' || !Number.isInteger(v.revision) || v.revision < 0 ||
@@ -833,7 +834,7 @@ export class GnosisCodeStore implements CodeStorePort {
   async readFacts(input: ReadFactsInput): Promise<Outcome<readonly FactView[]>> {
     const ctx: CorrelationContext = { correlationId: input?.correlationId ?? 'unknown' }
     if (!isPlainObject(input)) return refuse('InvalidArgument', ctx, { field: '/' })
-    const c = closed(input, ['wikiId', 'factKey', 'prefix', 'limit', 'correlationId'], ['wikiId', 'correlationId'], ctx)
+    const c = closed(input, ['wikiId', 'factKey', 'prefix', 'limit', 'offset', 'correlationId'], ['wikiId', 'correlationId'], ctx)
     if (!c.ok) return c
     const corr = validateCorr(input, ctx)
     if (!corr.ok) return corr
@@ -850,7 +851,10 @@ export class GnosisCodeStore implements CodeStorePort {
     if (input.limit !== undefined && (typeof input.limit !== 'number' || !Number.isInteger(input.limit) || input.limit < 1 || input.limit > limitValue('MAX_SEARCH_TOP_K'))) {
       return refuse('ValueOutOfRange', ctx, { field: 'limit' })
     }
-    const raw = await this.invoke<unknown>('readFacts', '/emerald-store/facts', { wikiId: input.wikiId, ...(input.factKey !== undefined ? { factKey: input.factKey } : {}), ...(input.prefix !== undefined ? { prefix: input.prefix } : {}), ...(input.limit !== undefined ? { limit: input.limit } : {}) }, { correlationId: corr.value })
+    if (input.offset !== undefined && (typeof input.offset !== 'number' || !Number.isInteger(input.offset) || input.offset < 0 || input.offset > limitValue('MAX_PROJECT_FILES'))) {
+      return refuse('ValueOutOfRange', ctx, { field: 'offset' })
+    }
+    const raw = await this.invoke<unknown>('readFacts', '/emerald-store/facts', { wikiId: input.wikiId, ...(input.factKey !== undefined ? { factKey: input.factKey } : {}), ...(input.prefix !== undefined ? { prefix: input.prefix } : {}), ...(input.limit !== undefined ? { limit: input.limit } : {}), ...(input.offset !== undefined ? { offset: input.offset } : {}) }, { correlationId: corr.value })
     if (!raw.ok) return raw
     if (!Array.isArray(raw.value)) return refuse('EngineError', ctx, { detail: 'malformed fact list' })
     const effectiveLimit = input.limit ?? limitValue('MAX_SEARCH_TOP_K')

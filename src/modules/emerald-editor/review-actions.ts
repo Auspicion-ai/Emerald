@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   GATED_TOOLS,
   ID_PATTERNS,
@@ -5,6 +6,7 @@ import {
   TOOL_BY_NAME,
   limitValue
 } from '../../shared/emerald/canonical.js'
+import { canonicalJsonString } from '../../shared/emerald/canonical-json.js'
 import { emitInfo, emitRefusal, redactDetail, type LogSink } from '../../shared/emerald/log.js'
 import { compareStrings, sortBulkReviewItems } from '../../shared/emerald/ordering.js'
 import { ok, refuse, type ClockPort, type CorrelationContext, type IdPort, type InvocationHandle, type Outcome } from '../../shared/emerald/result.js'
@@ -206,6 +208,20 @@ function validateBulkArgs(args: unknown, ctx: CorrelationContext): Outcome<{
     snapshot: snapshot.value,
     ...(comment.value !== undefined ? { comment: comment.value } : {})
   })
+}
+
+function graphContainsNode(graph: unknown, nodeId: string): boolean {
+  if (!graph || typeof graph !== 'object') return false
+  const g = graph as any
+  if (g.root?.id === nodeId) return true
+  for (const key of ['blocks', 'lines', 'declarations', 'invocations']) {
+    if (Array.isArray(g[key]) && g[key].some((n: any) => n && n.id === nodeId)) return true
+  }
+  return false
+}
+
+function sha256Hex(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
 export class ReviewActions {
@@ -438,9 +454,10 @@ export class ReviewActions {
     candidate: Record<string, unknown>,
     ctx: CorrelationContext
   ): Promise<Outcome<true>> {
+    // Fact candidates target existing citation documents; citation/document revalidation happens in verifyFactCandidate.
+    if (this.isFactCandidate(candidate)) return ok(true)
     const earlyPath = target.path ?? (typeof candidate.path === 'string' ? candidate.path : undefined)
-    if (earlyPath === undefined && !this.isFactCandidate(candidate)) return ok(true)
-    if (earlyPath === undefined && this.isFactCandidate(candidate)) return ok(true)
+    if (earlyPath === undefined) return ok(true)
     const project = await this.deps.codeStore.getProject({ projectId: review.projectId, correlationId: ctx.correlationId })
     if (!project.ok) {
       if (project.refusal.name === 'ProjectNotFound' || project.refusal.name === 'ConflictError') {
@@ -596,42 +613,195 @@ export class ReviewActions {
     return ok({ targets: review.target.map((t) => ({ ...t })) })
   }
 
+  private async resolveFactCitationDocument(
+    action: 'approve' | 'bulk',
+    review: PendingReview,
+    documentId: string,
+    nodeId: string | undefined,
+    projectWikiId: string,
+    ctx: CorrelationContext & { readonly requestId?: string; readonly actor?: string }
+  ): Promise<Outcome<{ readonly revision: number; readonly graphHash: string; readonly candidateGraphHash: string; readonly source: boolean }>> {
+    let docRes: Outcome<any> | undefined
+    try {
+      docRes = await this.deps.codeStore.getFileDocument({ documentId, correlationId: ctx.correlationId })
+    } catch {
+      return this.markStaleConflict(action, review.reviewId, ctx, 'fact citation revalidation failed')
+    }
+    if (docRes.ok) {
+      const doc = docRes.value
+      if (!doc || doc.documentId !== documentId || doc.graph?.documentType !== 'source-file') {
+        return this.markStaleConflict(action, review.reviewId, ctx, 'fact citation source document mismatch')
+      }
+      const validated = this.deps.graph.validateGraph({ graph: doc.graph, correlationId: ctx.correlationId })
+      if (!validated.ok) return this.markStaleConflict(action, review.reviewId, ctx, 'fact citation source graph invalid')
+      if (nodeId !== undefined && !graphContainsNode(doc.graph, nodeId)) {
+        return this.markStaleConflict(action, review.reviewId, ctx, 'fact citation source node missing')
+      }
+      return ok({ revision: doc.revision, graphHash: validated.value.graphHash, candidateGraphHash: validated.value.graphHash, source: true })
+    }
+    const refusalName = docRes.refusal.name
+    if (refusalName !== 'DocumentNotFound' && refusalName !== 'FileNotFound' && refusalName !== 'SchemaMismatch') {
+      return this.failFrom(action, ctx, docRes, refusalName !== 'Unauthenticated')
+    }
+    let nodeRes: Outcome<any>
+    try {
+      nodeRes = await this.deps.codeStore.readDocumentNode({
+        documentId,
+        ...(nodeId !== undefined ? { nodeId } : {}),
+        wikiId: projectWikiId,
+        correlationId: ctx.correlationId
+      })
+    } catch {
+      return this.markStaleConflict(action, review.reviewId, ctx, 'fact citation evidence read failed')
+    }
+    if (!nodeRes.ok) {
+      if (['DocumentNotFound', 'InvalidArgument', 'WikiNotFound'].includes(nodeRes.refusal.name)) {
+        return this.markStaleConflict(action, review.reviewId, ctx, 'fact citation evidence missing or foreign')
+      }
+      return this.failFrom(action, ctx, nodeRes, nodeRes.refusal.name !== 'Unauthenticated')
+    }
+    const view = nodeRes.value
+    if (!view || view.documentId !== documentId || (nodeId !== undefined && view.nodeId !== nodeId)) {
+      return this.markStaleConflict(action, review.reviewId, ctx, 'fact citation evidence node mismatch')
+    }
+    if (Array.isArray(view.tags) && view.tags.includes('emerald:doc:source-file')) {
+      return this.markStaleConflict(action, review.reviewId, ctx, 'fact citation source document not in manifest')
+    }
+    const value = typeof view.value === 'string' ? view.value : ''
+    let hash: string
+    try {
+      hash = sha256Hex(canonicalJsonString({ documentId, revision: view.revision, nodeId: view.nodeId, value }))
+    } catch {
+      return this.markStaleConflict(action, review.reviewId, ctx, 'fact citation evidence hash failed')
+    }
+    return ok({ revision: view.revision, graphHash: hash, candidateGraphHash: hash, source: false })
+  }
+
+  private async verifyFactCandidate(
+    action: 'approve' | 'bulk',
+    review: PendingReview,
+    candidate: Record<string, unknown>,
+    ctx: CorrelationContext & { readonly requestId?: string; readonly actor?: string }
+  ): Promise<Outcome<{
+    readonly wikiId: string
+    readonly documentId: string
+    readonly factKey: string
+    readonly value: string
+    readonly citations: readonly { readonly documentId: string; readonly nodeId?: string }[]
+    readonly homeDocumentId?: string
+  }>> {
+    const wikiId = candidate.wikiId
+    const documentId = candidate.documentId
+    const factKey = candidate.factKey
+    const value = candidate.value
+    const citations = candidate.citations
+    if (typeof wikiId !== 'string' || wikiId.length === 0 || wikiId.length > 128 ||
+        typeof documentId !== 'string' || documentId.length === 0 || documentId.length > 128 ||
+        typeof factKey !== 'string' || factKey.length === 0 || factKey.length > limit(this.deps, 'MAX_FACT_KEY_CHARS') ||
+        typeof value !== 'string' || value.length === 0 || !Array.isArray(citations) || citations.length === 0 || citations.length > limitValue('MAX_PROJECT_FILES')) {
+      return this.markStaleConflict(action, review.reviewId, ctx, 'malformed pending fact candidate')
+    }
+    if (candidate.homeDocumentId !== undefined && (typeof candidate.homeDocumentId !== 'string' || candidate.homeDocumentId.length === 0 || candidate.homeDocumentId.length > 128)) {
+      return this.markStaleConflict(action, review.reviewId, ctx, 'malformed pending fact homeDocumentId')
+    }
+    const project = await this.deps.codeStore.getProject({ projectId: review.projectId, correlationId: ctx.correlationId })
+    if (!project.ok) {
+      if (project.refusal.name === 'ProjectNotFound' || project.refusal.name === 'ConflictError') {
+        return this.markStaleConflict(action, review.reviewId, ctx, 'review project unavailable')
+      }
+      return this.failFrom(action, ctx, project, project.refusal.name !== 'Unauthenticated')
+    }
+    const projectWikiId = project.value.wikiId
+    if (wikiId !== projectWikiId) {
+      return this.markStaleConflict(action, review.reviewId, ctx, 'fact candidate wiki scope mismatch')
+    }
+    const targetsByDoc = new Map<string, ReviewTarget>()
+    for (const target of review.target) targetsByDoc.set(target.documentId, target)
+    const checkedDocs = new Map<string, { readonly revision: number; readonly graphHash: string; readonly candidateGraphHash: string; readonly source: boolean }>()
+    const normalizedCitations: Array<{ readonly documentId: string; readonly nodeId?: string }> = []
+    const seenCitationKeys = new Set<string>()
+    for (let i = 0; i < citations.length; i += 1) {
+      const raw = citations[i]
+      if (!isPlainObject(raw) || typeof raw.documentId !== 'string' || raw.documentId.length === 0 || raw.documentId.length > 128) {
+        return this.markStaleConflict(action, review.reviewId, ctx, 'malformed pending fact citation')
+      }
+      for (const key of Object.keys(raw)) {
+        if (key !== 'documentId' && key !== 'nodeId') return this.markStaleConflict(action, review.reviewId, ctx, 'malformed pending fact citation')
+      }
+      if (raw.nodeId !== undefined && (typeof raw.nodeId !== 'string' || raw.nodeId.length === 0 || raw.nodeId.length > 128)) {
+        return this.markStaleConflict(action, review.reviewId, ctx, 'malformed pending fact citation node')
+      }
+      const ckey = `${raw.documentId}\u0000${typeof raw.nodeId === 'string' ? raw.nodeId : ''}`
+      if (seenCitationKeys.has(ckey)) continue
+      seenCitationKeys.add(ckey)
+      const resolved = await this.resolveFactCitationDocument(action, review, raw.documentId, typeof raw.nodeId === 'string' ? raw.nodeId : undefined, projectWikiId, ctx)
+      if (!resolved.ok) return resolved as unknown as Outcome<never>
+      const target = targetsByDoc.get(raw.documentId)
+      if (target) {
+        if (target.baseRevision !== resolved.value.revision || target.graphHash !== resolved.value.graphHash ||
+            target.candidateGraphHash !== resolved.value.candidateGraphHash) {
+          return this.markStaleConflict(action, review.reviewId, ctx, 'fact citation target is stale')
+        }
+      }
+      checkedDocs.set(raw.documentId, resolved.value)
+      normalizedCitations.push({ documentId: raw.documentId, ...(typeof raw.nodeId === 'string' ? { nodeId: raw.nodeId } : {}) })
+    }
+    for (const target of review.target) {
+      if (checkedDocs.has(target.documentId)) continue
+      const resolved = await this.resolveFactCitationDocument(action, review, target.documentId, undefined, projectWikiId, ctx)
+      if (!resolved.ok) return resolved as unknown as Outcome<never>
+      if (target.baseRevision !== resolved.value.revision) {
+        return this.markStaleConflict(action, review.reviewId, ctx, 'fact target revision is stale')
+      }
+      if (resolved.value.source && (target.graphHash !== resolved.value.graphHash || target.candidateGraphHash !== resolved.value.candidateGraphHash)) {
+        return this.markStaleConflict(action, review.reviewId, ctx, 'fact target graph hash is stale')
+      }
+      checkedDocs.set(target.documentId, resolved.value)
+    }
+    const extraDocs = [documentId, ...(typeof candidate.homeDocumentId === 'string' ? [candidate.homeDocumentId] : [])]
+    for (const docId of extraDocs) {
+      if (checkedDocs.has(docId)) continue
+      const resolved = await this.resolveFactCitationDocument(action, review, docId, undefined, projectWikiId, ctx)
+      if (!resolved.ok) return resolved as unknown as Outcome<never>
+      checkedDocs.set(docId, resolved.value)
+    }
+    if (typeof (this.deps.codeStore as unknown as { readFacts?: unknown }).readFacts === 'function') {
+      const facts = await this.deps.codeStore.readFacts({ wikiId: projectWikiId, factKey, correlationId: ctx.correlationId })
+      if (!facts.ok) {
+        return this.failFrom(action, ctx, facts, facts.refusal.name !== 'Unauthenticated')
+      }
+      if (facts.value.some((f) => f.factKey === factKey)) {
+        return this.markStaleConflict(action, review.reviewId, ctx, 'pending fact already exists')
+      }
+    }
+    return ok({
+      wikiId: projectWikiId,
+      documentId,
+      factKey,
+      value,
+      citations: normalizedCitations,
+      ...(typeof candidate.homeDocumentId === 'string' ? { homeDocumentId: candidate.homeDocumentId } : {})
+    })
+  }
+
   private async approveByFact(
     action: 'approve' | 'bulk',
     review: PendingReview,
     candidate: Record<string, unknown>,
     ctx: CorrelationContext & { readonly requestId?: string; readonly actor?: string }
   ): Promise<Outcome<InternalApproval>> {
-    const wikiId = candidate.wikiId
-    const documentId = candidate.documentId ?? review.target[0]?.documentId
-    const factKey = candidate.factKey
-    const value = candidate.value
-    const citations = candidate.citations
-    if (typeof wikiId !== 'string' || wikiId.length === 0 ||
-        typeof documentId !== 'string' || documentId.length === 0 ||
-        typeof factKey !== 'string' || factKey.length === 0 || factKey.length > limit(this.deps, 'MAX_FACT_KEY_CHARS') ||
-        typeof value !== 'string' || value.length === 0 ||
-        !Array.isArray(citations)) {
-      return this.failure(action, 'InvalidArgument', ctx, { subject: review.reviewId, field: '/candidateChange', detail: 'malformed pending fact candidate' })
-    }
-    if (typeof (this.deps.codeStore as unknown as { readFacts?: unknown }).readFacts === 'function') {
-      const facts = await this.deps.codeStore.readFacts({ wikiId, factKey, correlationId: ctx.correlationId })
-      if (facts.ok && facts.value.some((f) => f.factKey === factKey && f.documentId === documentId)) {
-        return this.markStaleConflict(action, review.reviewId, ctx, 'pending fact already exists')
-      }
-    }
+    const verified = await this.verifyFactCandidate(action, review, candidate, ctx)
+    if (!verified.ok) return verified as unknown as Outcome<never>
     const input: Record<string, unknown> = {
       reviewId: review.reviewId,
-      wikiId,
-      documentId,
-      factKey,
-      value,
-      citations,
+      wikiId: verified.value.wikiId,
+      documentId: verified.value.documentId,
+      factKey: verified.value.factKey,
+      value: verified.value.value,
+      citations: verified.value.citations,
       correlationId: ctx.correlationId
     }
-    if (typeof candidate.homeDocumentId === 'string' && candidate.homeDocumentId.length > 0) {
-      input.homeDocumentId = candidate.homeDocumentId
-    }
+    if (verified.value.homeDocumentId !== undefined) input.homeDocumentId = verified.value.homeDocumentId
     const approved = await this.deps.codeStore.approvePendingFact(input as never)
     if (!approved.ok) {
       if (approved.refusal.name === 'ConflictError') {
@@ -866,6 +1036,15 @@ export class ReviewActions {
           this.isFactCandidate(candidate) || this.isBatchCandidate(candidate) || this.candidateGraph(candidate) === undefined) {
         allSimple = false
       }
+    }
+    if (candidates.some(({ candidate }) => this.isFactCandidate(candidate))) {
+      // Fact-create approval has no atomic multi-item batch port operation; reject before any mutation so a
+      // same-project multi-fact group cannot partially commit and later fail stale.
+      return refuse('OperationUnsupported', ctx, {
+        subject: group[0]?.reviewId ?? 'review-bulk',
+        field: '/items',
+        detail: 'multi-fact project group requires atomic batch approval'
+      })
     }
     // Prevalidate every target/candidate in the group before any mutation in the group.
     for (const { review } of candidates) {

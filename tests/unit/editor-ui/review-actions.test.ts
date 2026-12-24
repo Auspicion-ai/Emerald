@@ -240,11 +240,16 @@ describe('editor review actions: staged refactor, facts, bulk', () => {
 
   it('pending fact approval uses approvePendingFact after absence revalidation; conflict stale', async () => {
     const env = makeEnv()
+    const graph = await env.parseSource('export const a = 1;\n')
+    env.store.seedProject('prj-aaa', 'Fact Test')
+    env.store.seedDoc('doc-1', 'src/a.ts', graph)
+    const validated = env.graph.validateGraph({ graph: env.store.docs.get('doc-1')!.graph, correlationId: CORR })
+    if (!validated.ok) throw new Error('invalid graph')
     const target = {
-      documentId: 'doc-fact',
-      baseRevision: 0,
-      graphHash: '0'.repeat(64),
-      candidateGraphHash: 'a'.repeat(64),
+      documentId: 'doc-1',
+      baseRevision: 1,
+      graphHash: validated.value.graphHash,
+      candidateGraphHash: validated.value.graphHash,
       highlightRanges: [{ startLine: 1, endLine: 1 }],
       priorState: 'absent' as const
     }
@@ -257,10 +262,10 @@ describe('editor review actions: staged refactor, facts, bulk', () => {
       candidateChange: {
         kind: 'pending-fact',
         wikiId: 'wiki-prj-aaa',
-        documentId: 'doc-fact',
+        documentId: 'doc-1',
         factKey: 'fact-1',
         value: 'v',
-        citations: [{ documentId: 'doc-1' }]
+        citations: [{ documentId: 'doc-1', nodeId: 'l:1' }]
       }
     })
     const staged = await (env.module as any).reviewStore.stage(req)
@@ -281,10 +286,10 @@ describe('editor review actions: staged refactor, facts, bulk', () => {
       candidateChange: {
         kind: 'pending-fact',
         wikiId: 'wiki-prj-aaa',
-        documentId: 'doc-fact',
+        documentId: 'doc-1',
         factKey: 'fact-1',
         value: 'v',
-        citations: [{ documentId: 'doc-1' }]
+        citations: [{ documentId: 'doc-1', nodeId: 'l:1' }]
       }
     })
     const staged2 = await (env.module as any).reviewStore.stage(req2)

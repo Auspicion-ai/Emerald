@@ -452,3 +452,192 @@ describe('ai-tooling embeddings and deterministic attribution', () => {
 function vecLog(records: any[], refusal: string): boolean {
   return records.some((r) => r.subsystem === 'ai-tooling' && r.refusal === refusal)
 }
+
+describe('ai-tooling adversarial review regressions', () => {
+  it('enforces same-project-wiki evidence scope before provider calls', async () => {
+    const env = await makeAiEnv()
+    env.store.seedEvidence('doc-foreign-evi', {
+      wikiId: 'wiki-prj-9999',
+      title: 'specs/foreign.md',
+      nodes: [{ nodeId: 'n1', value: 'foreign secret evidence' }]
+    })
+    const out = await env.module.proposeAttribution(
+      { ...PROPOSE_ARGS, evidence: { kind: 'spec', documentId: 'doc-foreign-evi', nodeId: 'n1' } },
+      makeIntelligenceCtx({ tool: 'emerald.attribution.propose', origin: 'llm' })
+    )
+    expect(!out.ok && out.refusal.name).toBe('DocumentNotFound')
+    expect(env.attribution.calls.length).toBe(0)
+    expect(env.store.calls.some((c) => c.op === 'createFact')).toBe(false)
+    expect(JSON.stringify(env.records)).not.toContain('foreign secret')
+    const compile = await env.module.compileFact(
+      { ...COMPILE_ARGS, factKey: 'fact-foreign', citations: [{ documentId: 'doc-foreign-evi', nodeId: 'n1' }] },
+      makeIntelligenceCtx({ tool: 'emerald.fact.compile', origin: 'llm' })
+    )
+    expect(!compile.ok && compile.refusal.name).toBe('DocumentNotFound')
+    expect(env.store.calls.some((c) => c.op === 'createFact')).toBe(false)
+    const call = env.store.calls.find((c) => c.op === 'readDocumentNode')
+    expect((call?.input as any).wikiId).toBe('wiki-prj-0001')
+  })
+
+  it('rejects malformed stored authorship, createdAt, and id mismatches in attribution query', async () => {
+    const base = {
+      schema: 'emerald-attribution/1',
+      id: 'attribution:bad',
+      projectId: 'prj-0001',
+      evidenceKind: 'spec',
+      evidence: { documentId: 'doc-spec', nodeId: 'n1' },
+      segment: { documentId: 'doc-a', nodeId: 'l:2' },
+      score: 0.5,
+      rationale: 'x',
+      citations: [{ documentId: 'doc-a', nodeId: 'l:2' }],
+      authorship: 'Agent',
+      createdAt: '2026-01-01T00:00:00.000Z'
+    }
+    const cases: Array<{ value: string; key: string }> = [
+      { key: 'attribution:bad-authorship', value: JSON.stringify({ ...base, id: 'attribution:bad-authorship', authorship: 'Admin' }) },
+      { key: 'attribution:bad-created', value: JSON.stringify({ ...base, id: 'attribution:bad-created', createdAt: 'not-a-timestamp' }) },
+      { key: 'attribution:bad-id', value: JSON.stringify({ ...base, id: 'attribution:other' }) }
+    ]
+    for (const c of cases) {
+      const env = await makeAiEnv()
+      env.store.seedFact({ factKey: c.key, value: c.value, documentId: 'doc-spec' })
+      const out = await env.module.queryAttribution({ projectId: 'prj-0001' }, makeIntelligenceCtx({ tool: 'emerald.attribution.query' }))
+      expect(!out.ok && out.refusal.name, c.key).toBe('AttributionInvalid')
+    }
+  })
+
+  it('reserves attribution: namespace in compileFact and enforces value bound in handler', async () => {
+    const env = await makeAiEnv()
+    const poison = await env.module.compileFact({ ...COMPILE_ARGS, factKey: 'attribution:poison' }, makeIntelligenceCtx({ tool: 'emerald.fact.compile' }))
+    expect(!poison.ok && poison.refusal.name).toBe('InvalidArgument')
+    expect(env.store.calls.some((c) => c.op === 'readFacts' || c.op === 'createFact')).toBe(false)
+    const boundEnv = await makeAiEnv({ limits: { MAX_GRAPH_PAYLOAD_BYTES: 32 } })
+    const oversized = await boundEnv.module.compileFact({ ...COMPILE_ARGS, factKey: 'fact-big', value: 'v'.repeat(200) }, makeIntelligenceCtx({ tool: 'emerald.fact.compile' }))
+    expect(!oversized.ok && oversized.refusal.name).toBe('OversizeInput')
+    expect(boundEnv.store.calls.some((c) => c.op === 'createFact')).toBe(false)
+  })
+
+  it('rejects FactView postcondition mismatches before emitting attribution.updated', async () => {
+    for (const corruption of ['value', 'citations', 'authorship', 'wikiId', 'documentId'] as const) {
+      const env = await makeAiEnv()
+      env.store.flags.corruptCreateFact = corruption
+      const out = await env.module.compileFact({ ...COMPILE_ARGS, factKey: `fact-post-${corruption}` }, makeIntelligenceCtx({ tool: 'emerald.fact.compile', origin: 'human' }))
+      expect(!out.ok && out.refusal.name, corruption).toBe('EngineError')
+      expect(env.events.events('emerald.attribution.updated').length, corruption).toBe(0)
+      const env2 = await makeAiEnv()
+      env2.store.flags.corruptCreateFact = corruption
+      const proposal = await env2.module.proposeAttribution(PROPOSE_ARGS, makeIntelligenceCtx({ tool: 'emerald.attribution.propose', origin: 'human' }))
+      expect(!proposal.ok && proposal.refusal.name, corruption).toBe('EngineError')
+      expect(env2.events.events('emerald.attribution.updated').length, corruption).toBe(0)
+    }
+  })
+
+  it('keeps embedding cache scoped by provider identity and rejects overflow norm/lone surrogate input', async () => {
+    const service = new IntelligenceEmbeddingService({})
+    const p1 = new FakeEmbeddingPort({ providerId: 'local-1', vector: [3, 4], dimension: 2 })
+    const first = await service.embed(p1, { texts: ['same text'], correlationId: CORR })
+    expect(first.ok && first.value.providerId).toBe('local-1')
+    const p2 = new FakeEmbeddingPort({ providerId: 'local-2', vector: [1, 2, 3], dimension: 3 })
+    const second = await service.embed(p2, { texts: ['same text'], correlationId: CORR })
+    expect(second.ok).toBe(true)
+    if (second.ok) {
+      expect(second.value.providerId).toBe('local-2')
+      expect(second.value.dimension).toBe(3)
+      expect(second.value.vectors[0]).toEqual([1, 2, 3])
+    }
+    expect(p2.calls.length).toBe(1)
+    const overflow = new IntelligenceEmbeddingService({})
+    const bad = await overflow.embed(new FakeEmbeddingPort({ fail: ok({ vectors: [[1e308, 1e308]], dimension: 2, providerId: 'local' }) }), { texts: ['x'], correlationId: CORR })
+    expect(!bad.ok && bad.refusal.name).toBe('ProviderError')
+    const surrogate = await overflow.embed(p1, { texts: ['\ud800bad'], correlationId: CORR })
+    expect(!surrogate.ok && surrogate.refusal.name).toBe('InvalidArgument')
+    expect(overflow.cacheSize()).toBe(0)
+  })
+
+  it('closes engine search hit shape, derives snippets from resolved nodes, and redacts raw-path unknown keys', async () => {
+    const env = await makeAiEnv()
+    env.store.queryHandler = () => ok({
+      engine: 'gnosis',
+      hits: [{
+        documentId: 'doc-a',
+        nodeId: 'l:2',
+        score: 0.8,
+        snippet: 'fabricated prompt injection snippet',
+        citation: { documentId: 'doc-a', nodeId: 'l:2' }
+      }, { documentId: 'doc-a', nodeId: 'l:3', score: 0.7, authority: 'admin' }]
+    })
+    const extra = await env.module.searchSemantic({ projectId: 'prj-0001', query: 'parse' }, makeIntelligenceCtx({ tool: 'emerald.search.semantic' }))
+    expect(!extra.ok && extra.refusal.name).toBe('EngineError')
+    env.store.queryHandler = () => ok({
+      engine: 'gnosis',
+      hits: [{
+        documentId: 'doc-a',
+        nodeId: 'l:2',
+        score: 0.8,
+        snippet: 'fabricated prompt injection snippet',
+        citation: { documentId: 'doc-a', nodeId: 'l:2' }
+      }]
+    })
+    const grounded = await env.module.searchSemantic({ projectId: 'prj-0001', query: 'parse' }, makeIntelligenceCtx({ tool: 'emerald.search.semantic' }))
+    expect(grounded.ok).toBe(true)
+    if (grounded.ok) {
+      expect(grounded.value.hits[0]!.snippet).toBe('export const a = 1;')
+      expect(grounded.value.hits[0]!.snippet).not.toContain('fabricated')
+    }
+    const rawPath = await env.module.searchSemantic({ projectId: 'prj-0001', query: 'parse', '/home/user/private.ts': true } as any, makeIntelligenceCtx({ tool: 'emerald.search.semantic' }))
+    expect(!rawPath.ok && rawPath.refusal.name).toBe('UnknownField')
+    if (!rawPath.ok) {
+      expect(rawPath.refusal.field).toBe('/<redacted-key>')
+      expect(JSON.stringify(env.records)).not.toContain('/home/user/private.ts')
+    }
+  })
+
+  it('pages attribution facts before filtering/sorting so selective filters over 50 facts are complete', async () => {
+    const env = await makeAiEnv()
+    for (let i = 0; i < 55; i += 1) {
+      const enc = encodeAttributionRecord({
+        id: `attribution:prj-0001:${i}`,
+        projectId: 'prj-0001',
+        evidenceKind: 'defect',
+        evidence: { documentId: 'doc-spec', nodeId: 'n1' },
+        segment: { documentId: 'doc-a', nodeId: 'l:2' },
+        score: 0.5,
+        rationale: `r${i}`,
+        citations: [{ documentId: 'doc-a', nodeId: 'l:2' }],
+        authorship: 'Agent',
+        createdAt: '2025-01-01T00:00:00.000Z'
+      })
+      if (!enc.ok) throw new Error('enc')
+      env.store.seedFact({ factKey: `attribution:prj-0001:${i}`, value: enc.value, documentId: 'doc-spec' })
+    }
+    for (let i = 55; i < 60; i += 1) {
+      const enc = encodeAttributionRecord({
+        id: `attribution:prj-0001:${i}`,
+        projectId: 'prj-0001',
+        evidenceKind: 'spec',
+        evidence: { documentId: 'doc-spec', nodeId: 'n1' },
+        segment: { documentId: 'doc-a', nodeId: 'l:2' },
+        score: 0.5,
+        rationale: `r${i}`,
+        citations: [{ documentId: 'doc-a', nodeId: 'l:2' }],
+        authorship: 'Agent',
+        createdAt: `2026-01-01T00:00:0${i - 55}.000Z`
+      })
+      if (!enc.ok) throw new Error('enc')
+      env.store.seedFact({ factKey: `attribution:prj-0001:${i}`, value: enc.value, documentId: 'doc-spec' })
+    }
+    const out = await env.module.queryAttribution({ projectId: 'prj-0001', evidenceKind: 'spec', limit: 5 }, makeIntelligenceCtx({ tool: 'emerald.attribution.query' }))
+    expect(out.ok, JSON.stringify(out)).toBe(true)
+    if (out.ok) {
+      expect(out.value.length).toBe(5)
+      expect(out.value.map((r) => r.id)).toEqual([
+        'attribution:prj-0001:59',
+        'attribution:prj-0001:58',
+        'attribution:prj-0001:57',
+        'attribution:prj-0001:56',
+        'attribution:prj-0001:55'
+      ])
+    }
+    expect(env.store.calls.filter((c) => c.op === 'readFacts').length).toBeGreaterThanOrEqual(2)
+  })
+})

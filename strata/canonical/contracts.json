@@ -1,10 +1,10 @@
 {
   "schema": "emerald-canonical-contracts/1",
   "project": "Emerald",
-  "designStatus": "FROZEN for implementation (2026-12-23): rulings through D-29 recorded; provident-electron 0.5.0 supplies FR-FOUNDATION-01 host capability/control channel; canonical hostRange ^0.5.0; implementation started at unit 1 shared-contracts.",
+  "designStatus": "FROZEN for implementation (2026-12-24): rulings through D-29 recorded; provident-electron 0.6.0 supplies FR-FOUNDATION-01 host capability/control channel and 0.6.0 extensions (capability-ring rotation, service-status, trusted invocation context fields, renderer event view/render-refused); canonical hostRange ^0.6.0; implementation started at unit 1 shared-contracts.",
   "foundation": {
     "host": "provident-electron",
-    "hostRange": "^0.5.0",
+    "hostRange": "^0.6.0",
     "renderer": "provident-ssr",
     "moduleModel": "foundation JSON manifest with optional main and client halves",
     "uiAuthority": "every non-chrome UI element is authored as provident graph data and rendered by the foundation; no hand-written DOM outside owned page-scoped handles",
@@ -16,9 +16,9 @@
       "POST"
     ],
     "gnosisAuth": "the bridge receives the Gnosis spawn token over its own child stdout and presents Authorization: Bearer <spawn-token> to the engine on every route except GET /engine/status; token never enters a module manifest, tool argument, log, or rendered node; fail closed on 401",
-    "bridgeConstraint": "provident-electron ^0.5.0 host-capability mode injects Authorization/Module/Correlation headers and mints per-call Ed25519 capabilities from the InvocationHandle (additive second handler argument); Emerald bridge uses only the capability-mode path for module routes. The bridge still spawns the Gnosis engine itself over stdout handshake and serves the POST-only loopback bridge/control surfaces; no unauthenticated loopback fallback and no connect/adopt mode.",
-    "capabilityAuthStatus": "available in provident-electron 0.5.0 (published 2026-12-23); Emerald pins ^0.5.0 and enables auth:host-capability in manifests under the canonical service policy snapshot",
-    "hostCapabilityMinVersion": "0.5.0 (provident-electron 0.5.0 published 2026-12-23; auth:host-capability, service-scoped runtime, per-call signed capability, fd3/fd4 + external mutually authenticated control channel)"
+    "bridgeConstraint": "provident-electron ^0.6.0 host-capability mode injects Authorization/Module/Correlation headers and mints per-call Ed25519 capabilities from the InvocationHandle (additive second handler argument); Emerald bridge uses only the capability-mode path for module routes. The bridge still spawns the Gnosis engine itself over stdout handshake and serves the POST-only loopback bridge/control surfaces; no unauthenticated loopback fallback and no connect/adopt mode.",
+    "capabilityAuthStatus": "available in provident-electron 0.6.0 (published 2026-12-24; 0.5.0 introduced host-capability, 0.6.0 adds capability-ring rotation, service-status, trusted invocation context fields, renderer event view/render-refused); Emerald pins ^0.6.0 and enables auth:host-capability in manifests under the canonical service policy snapshot",
+    "hostCapabilityMinVersion": "0.5.0 (provident-electron 0.5.0 published 2026-12-23; auth:host-capability, service-scoped runtime, per-call signed capability, fd3/fd4 + external mutually authenticated control channel; 0.6.0 extends capability-ring rotation, service-status, trusted invocation context fields, renderer event view/render-refused)"
   },
   "gnosisWire": {
     "envelope": {

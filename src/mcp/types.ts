@@ -101,6 +101,7 @@ export interface ToolRegistration {
   readonly mutates: boolean
   readonly uiAction: string | null
   readonly minAiTier: AiTier | null
+  readonly reviewGated?: boolean
   readonly argSchema: ClosedSchema
   readonly handler: ToolHandler
   readonly postCondition?: ToolPostCondition

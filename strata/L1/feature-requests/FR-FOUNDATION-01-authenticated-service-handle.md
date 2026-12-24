@@ -2,7 +2,7 @@
 
 - **Requester:** Emerald (D-17 accepted; revised 2026-12-22 after Provident-Node review, foundation feedback, and foundation RFC delta D1/D4/D5/D6/D7/panel/refusal-words; D-21 Option A and D-22 Option A ruled 2026-12-22)
 - **Owner requested:** `provident-electron` foundation host / service door
-- **Status:** FINAL FEATURE REQUEST — not implemented. Bridge remains fail-closed `Unauthenticated` now addressed by `provident-electron` `^0.5.0`.
+- **Status:** ADDRESSED by `provident-electron` `^0.5.0` (host capability/control channel) and extended by `^0.6.0` (capability-ring rotation D-626, `service-status` D-627, trusted invocation context fields D-628, renderer event view/`render-refused` D-629). Emerald pins `^0.6.0`; bridge remains fail-closed `Unauthenticated` when capability/control channel is absent or invalid.
 - **Not foundation-owned:** D-23 review staging uses Emerald's existing foundation event bus (`emerald.review.stageRequest` / `emerald.review.stageReply`); D-24 makes `editor-ui` the sole review approver via `gnosis-store.approveStagedBatch`. D-25 export compilation is client-side (`code-graph.compileExport`); Gnosis rejected FR-GNOSIS-01.
 
 ## 1. Foundation-addressable capability (generic)
@@ -101,7 +101,7 @@ Canonical `contracts.serviceAuthorization` is the single matrix: allowed modules
 
 ## 6. Version, rollout, admission, canonical artifacts
 
-- Canonical host pin is `provident-electron ^0.5.0` (`hostRange` `^0.5.0`); 0.5.0 supplies `auth:'host-capability'`; manifests enable capability mode under the canonical service policy snapshot.
+- Canonical host pin is `provident-electron ^0.6.0` (`hostRange` `^0.6.0`); 0.5.0 supplies `auth:'host-capability'`, 0.6.0 adds capability-ring rotation, `service-status`, trusted invocation context fields, and renderer event view/`render-refused`; manifests enable capability mode under the canonical service policy snapshot.
 - Canonical artifacts already include `hostCapability`, `authorshipMapping`/`authorshipMappingPrecedence`, `serviceAuthorization`, `controlChannel` (transport/mutual auth/key tiers), `capabilityValidation`, `operatorCapabilityPolicy` (service-level + panel/IPC), `keyTiers`; limits `MAX_CAPABILITY_TTL_MS`, `MAX_CLOCK_SKEW_MS`, `MAX_CONTROL_MESSAGE_BYTES`, `MAX_REVOCATION_ENTRIES`; refusals `Unauthenticated` (updated trigger) and `ApprovalRequired`.
 - Admission: manifest request member `capability: {audience,scope,keyIdRef}` (closed; extra keys refused); operator snapshot/digest outside manifest approved; mismatch/conflict with capture/vault auth -> `ApprovalRequired`/`SchemaMismatch`; module cannot self-approve.
 
@@ -128,7 +128,7 @@ D-17/D-21/D-22 accepted and `provident-electron` 0.5.0 supplies the capability; 
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
-- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.5.0`; Gnosis service `http://127.0.0.1:3789`.
+- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
 - **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.

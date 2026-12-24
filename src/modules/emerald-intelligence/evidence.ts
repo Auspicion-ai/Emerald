@@ -17,7 +17,7 @@ export interface ResolvedNode {
   readonly citation: Citation
   readonly documentId: string
   readonly nodeId: string
-  readonly line: number
+  readonly line?: number
   readonly text: string
   readonly isSource: boolean
   readonly path?: string
@@ -29,7 +29,7 @@ export interface ResolvedNode {
 }
 
 export interface NodeLocation {
-  readonly line: number
+  readonly line?: number
   readonly text: string
 }
 
@@ -217,6 +217,7 @@ export async function resolveCitation(
     nodeRes = await deps.store.readDocumentNode({
       documentId,
       ...(requestedNodeId !== undefined ? { nodeId: requestedNodeId } : {}),
+      wikiId: project.wikiId,
       correlationId: ctx.correlationId
     })
   } catch {
@@ -250,7 +251,6 @@ export async function resolveCitation(
     citation: { documentId, nodeId: docNode.nodeId },
     documentId,
     nodeId: docNode.nodeId,
-    line: 1,
     text: value,
     isSource: false,
     ...(pathCheck.ok ? { path: pathCheck.value } : {}),

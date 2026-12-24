@@ -2,7 +2,7 @@
 
 - **Requester:** Emerald (`editor-ui`, `FR-EMERALD-01` / INV-EU-2 durable `emerald-drafts` recovery)
 - **Owner requested:** `provident-electron` foundation host / module storage and runtime doors
-- **Status:** OPEN FOUNDATION FEATURE REQUEST — blocks complete end-to-end durable draft persistence/recovery for editor-ui under `provident-electron` `^0.5.0`.
+- **Status:** OPEN FOUNDATION FEATURE REQUEST — blocks complete end-to-end durable draft persistence/recovery for editor-ui under `provident-electron` `^0.6.0` (0.6.0 still documents no main-half family write D-585).
 
 ## 1. Problem
 
@@ -44,7 +44,7 @@ Until this lands, editor-ui keeps the durable draft seam injectable for tests (`
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
-- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.5.0`; Gnosis service `http://127.0.0.1:3789`.
+- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
 - **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.

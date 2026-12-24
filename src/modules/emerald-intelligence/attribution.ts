@@ -3,7 +3,7 @@ import { limitValue } from '../../shared/emerald/canonical.js'
 import { canonicalJsonString, parseJsonStrict } from '../../shared/emerald/canonical-json.js'
 import { ok, refuse, type CorrelationContext, type Outcome, type Authorship } from '../../shared/emerald/result.js'
 import type { FactCitation, FactView } from '../../shared/emerald/ports.js'
-import { isPlainObject } from '../../shared/emerald/validate.js'
+import { isPlainObject, validateIsoUtc } from '../../shared/emerald/validate.js'
 import { compareStrings } from '../../shared/emerald/ordering.js'
 import { citationKey, dedupeCitations, type Citation } from './evidence.js'
 
@@ -325,14 +325,18 @@ export function decodeAttributionRecord(
     if (!c.ok) return refuse('AttributionInvalid', ctx, { subject: parsed.id, field: c.refusal.field, detail: c.refusal.detail })
     citations.push(c.value)
   }
-  const authorship = parsed.authorship === 'Agent' || parsed.authorship === 'Operator' || parsed.authorship === 'User'
-    ? parsed.authorship
-    : fact.authorship
-  if (authorship !== 'Agent' && authorship !== 'Operator' && authorship !== 'User') {
+  if (typeof fact.factKey === 'string' && fact.factKey !== parsed.id) {
+    return refuse('AttributionInvalid', ctx, { subject: parsed.id, field: '/value/id', detail: 'stored attribution id does not match factKey' })
+  }
+  if (parsed.authorship !== 'Agent' && parsed.authorship !== 'Operator' && parsed.authorship !== 'User') {
     return refuse('AttributionInvalid', ctx, { subject: parsed.id, field: '/value/authorship', detail: 'invalid authorship' })
   }
-  if (typeof parsed.createdAt !== 'string' || parsed.createdAt.length === 0 || parsed.createdAt.length > 64) {
-    return refuse('AttributionInvalid', ctx, { subject: parsed.id, field: '/value/createdAt' })
+  if (typeof fact.authorship === 'string' && fact.authorship !== parsed.authorship && ['Agent', 'Operator', 'User'].includes(fact.authorship)) {
+    return refuse('AttributionInvalid', ctx, { subject: parsed.id, field: '/value/authorship', detail: 'stored authorship mismatch' })
+  }
+  const createdAtCheck = validateIsoUtc(parsed.createdAt, ctx, '/value/createdAt')
+  if (!createdAtCheck.ok) {
+    return refuse('AttributionInvalid', ctx, { subject: parsed.id, field: '/value/createdAt', detail: 'invalid createdAt timestamp' })
   }
   return ok({
     id: parsed.id,
@@ -343,8 +347,8 @@ export function decodeAttributionRecord(
     score: parsed.score,
     rationale: parsed.rationale,
     citations,
-    authorship,
-    createdAt: parsed.createdAt
+    authorship: parsed.authorship,
+    createdAt: createdAtCheck.value
   })
 }
 

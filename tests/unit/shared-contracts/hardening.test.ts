@@ -248,7 +248,7 @@ describe('logging and validation hardening', () => {
     }
     expect(refusalName(validateReviewStageResult(stageResultBase, ctx))).toBe('InvalidArgument')
     const withEmptyRanges = { ...stageResultBase, highlights: [{ documentId: 'doc-1', ranges: [] }] }
-    expect(refusalName(validateReviewStageResult(withEmptyRanges, ctx))).toBe('InvalidArgument')
+    expect(validateReviewStageResult(withEmptyRanges, ctx).ok).toBe(true)
   })
 
   it('validates review policy deep parity and metadata allow-list', () => {

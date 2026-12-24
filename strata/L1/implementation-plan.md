@@ -1,6 +1,6 @@
 # Emerald — L1 Implementation Plan
 
-- **Status:** FROZEN for implementation — design corpus rulings through D-28 recorded; `provident-electron` 0.5.0 (published 2026-12-23) supplies FR-FOUNDATION-01 host capability/control channel; canonical `hostRange` pinned to `^0.5.0`; implementation started at unit 1 (shared-contracts).
+- **Status:** FROZEN for implementation — design corpus rulings through D-28 recorded; `provident-electron` 0.6.0 (published 2026-12-24) supplies FR-FOUNDATION-01 host capability/control channel and 0.6.0 extensions; canonical `hostRange` pinned to `^0.6.0`; implementation started at unit 1 (shared-contracts).
 - **Date:** 2026-12-22
 - **Scope:** top-level architecture, product boundaries, decision register, dependency order, and freeze gates; implementation proceeds under the per-unit red→green→verify rule.
 - **Normative sources:** `strata/canonical/*.json` (single source), `strata/L1/module-map.md`, `strata/L1/e2e-test-plan.md`, `strata/L1/attack-surface-analysis.md`, `strata/L1/oracle-and-exceptions.md`, `strata/L1/L3-authoring-guide.md`.
@@ -74,7 +74,7 @@ Accepted decisions are taken from the user brief or inherited constraints; propo
 - **D-14 (ACCEPTED, design):** Runtime modules are full-stack foundation modules: `emerald-editor`, `emerald-refactor`, `emerald-intelligence`, and `emerald-tests`. Shared pure libraries are bundled into each module; modules do not call each other directly, only via the event bus or their own tools. Each module that calls Gnosis declares its own `gnosis` service row pointing at the bridge.
 - **D-15 (ACCEPTED, design):** The editor renders a bounded viewport of at most `MAX_EDITOR_VIEWPORT_LINES` line nodes from authored graph data. The authoritative file graph may be larger; off-screen lines are not rendered. Unsaved edit operations and buffer metadata are held in a module-owned draft record keyed by file document id and base revision, then submitted as one save operation.
 - **D-16 (ACCEPTED, design):** Verification is layered: pure unit, integration through declared ports, foundation envelope, and live assembled Electron legs. Envelope-green is never reported as app-green. Export determinism is a byte-identity oracle; all malformed inputs require a structured refusal log and no-mutation/no-throw assertions.
-- **D-17 (ACCEPTED, 2026-12-22):** Option A bridge module authentication/identity binding. **FR-FOUNDATION-01** requests host-issued per-activation capability/session identity; bridge rejects body caller/actor/authorship overrides and fails closed `Unauthenticated` now that `provident-electron` `^0.5.0` supplies host capability; connect/adopt mode forbidden. See `strata/L1/feature-requests/FR-FOUNDATION-01-authenticated-service-handle.md`.
+- **D-17 (ACCEPTED, 2026-12-22):** Option A bridge module authentication/identity binding. **FR-FOUNDATION-01** requests host-issued per-activation capability/session identity; bridge rejects body caller/actor/authorship overrides and fails closed `Unauthenticated` now that `provident-electron` `^0.6.0` supplies host capability; connect/adopt mode forbidden. See `strata/L1/feature-requests/FR-FOUNDATION-01-authenticated-service-handle.md`.
 - **D-18 (ACCEPTED, design constraint):** Transport context (`principal`, `correlationId`, `requestId`, `actor`) is supplied by the `mcp-contract`/foundation gate, never inside business tool `args`; internal port calls carry explicit correlation parameters.
 
 ## 5. Implementation order after freeze
@@ -98,7 +98,7 @@ The design corpus is frozen only when: `docs-generate` check is clean; `docs-lin
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
-- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.5.0`; Gnosis service `http://127.0.0.1:3789`.
+- **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
 - **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
