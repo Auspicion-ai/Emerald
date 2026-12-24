@@ -1,0 +1,105 @@
+{
+  "schema": "emerald-module-manifest/1",
+  "name": "emerald-tests",
+  "appNamespace": "emerald",
+  "tools": [
+    {
+      "internalName": "module:emerald-tests.emerald.tests.run",
+      "tool": "emerald.tests.run",
+      "group": "emerald-tests",
+      "mutates": true,
+      "uiAction": "run-tests",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-tests.emerald.tests.latest",
+      "tool": "emerald.tests.latest",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "show-test-metrics",
+      "minAiTier": null,
+      "reviewGated": false
+    }
+  ],
+  "publicTools": [
+    {
+      "tool": "emerald.tests.run",
+      "name": "emerald.tests.run",
+      "action": "run-tests"
+    },
+    {
+      "tool": "emerald.tests.latest",
+      "name": "emerald.tests.latest",
+      "action": "show-test-metrics"
+    }
+  ],
+  "groups": [
+    {
+      "id": "emerald-tests",
+      "label": "Emerald Tests",
+      "tools": [
+        "emerald.tests.run"
+      ]
+    }
+  ],
+  "panes": [
+    {
+      "id": "pane-emerald-tests",
+      "zone": "bottom",
+      "title": "Tests",
+      "bodyId": "emerald-test-metrics"
+    },
+    {
+      "id": "pane-emerald-problems",
+      "zone": "bottom",
+      "title": "Problems",
+      "bodyId": "emerald-problem-list"
+    }
+  ],
+  "services": [
+    {
+      "name": "gnosis",
+      "endpoint": "http://127.0.0.1:3789",
+      "methods": [
+        "POST"
+      ],
+      "auth": "host-capability",
+      "capability": {
+        "audience": "emerald-gnosis",
+        "scope": "emerald-store:gnosis",
+        "keyIdRef": "ring-1"
+      }
+    }
+  ],
+  "requests": [
+    "emerald.tests.run",
+    "emerald.tests.latest"
+  ],
+  "events": {
+    "subscribe": [
+      "emerald.project.changed"
+    ],
+    "publish": [
+      "emerald.tests.completed"
+    ]
+  },
+  "toolCatalog": [
+    {
+      "name": "emerald.tests.run",
+      "group": "emerald-tests",
+      "mutates": true,
+      "uiAction": "run-tests",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.tests.latest",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "show-test-metrics",
+      "minAiTier": null,
+      "reviewGated": false
+    }
+  ]
+}
