@@ -2,7 +2,7 @@
 
 - **Subdivision:** `shared-contracts` · **Prefix:** `SC` · **Status:** DRAFT.
 - **Purpose:** one pure, dependency-free contract boundary for Emerald types, validation, structured refusals/logging, canonical limits/IDs, AI tier gating, review staging/action/filter contracts, optional agent work fences, transport context, and provider ports. No persistence, UI, parser, or provider implementation lives here.
-- **Ruled decisions applied:** `Ruled decision D-04` (per-file Gnosis documents and ontology annotations), `Ruled decision D-07` (export compiler and Gnosis rejected export request), `Ruled decision D-09` (four AI permission tiers and `AiTierDenied`), `Ruled decision D-10` (distinct `emerald-tests` module), `Ruled decision D-12` (TypeScript/JavaScript first plus separate language adapter modules), `Ruled decision D-17` (host capability and bridge fail-closed; FR-FOUNDATION-01), `Ruled decision D-18` (transport context outside business args), `Ruled decision D-19` (Review Required staging, comments, pane filters/bulk scope), `Ruled decision D-20` (review actions restricted to authenticated window admin (Emerald Operator authority) human sessions), `Ruled decision D-21` (Option A trusted invocation context: opaque `InvocationHandle` + per-call signed capability), `Ruled decision D-22` (Option A authenticated host→bridge control channel for key rotation/revocation + short-lived per-call capabilities), `Ruled decision D-23` (Option B event-bus correlated review staging; no review provider port), `Ruled decision D-24` (Option A `editor-ui` review handler as sole staged approver via `gnosis-store.approveStagedBatch`; `refactor-cascade` registers no committer), `Ruled decision D-30` (optional agent work fences: closed `emerald-agent-fence/1` policy/envelope model, intersection-only effective fence, default-deny projection/section scopes, review binding lock; FR-EMERALD-02).
+- **Ruled decisions applied:** `Ruled decision D-04` (per-file Gnosis documents and ontology annotations), `Ruled decision D-07` (export compiler and Gnosis rejected export request), `Ruled decision D-09` (four AI permission tiers and `AiTierDenied`), `Ruled decision D-10` (distinct `emerald-tests` module), `Ruled decision D-12` (TypeScript/JavaScript first plus separate language adapter modules), `Ruled decision D-17` (host capability and bridge fail-closed; FR-FOUNDATION-01), `Ruled decision D-18` (transport context outside business args), `Ruled decision D-19` (Review Required staging, comments, pane filters/bulk scope), `Ruled decision D-20` (review actions restricted to authenticated window admin (Emerald Operator authority) human sessions), `Ruled decision D-21` (Option A trusted invocation context: opaque `InvocationHandle` + per-call signed capability), `Ruled decision D-22` (Option A authenticated host→bridge control channel for key rotation/revocation + short-lived per-call capabilities), `Ruled decision D-23` (Option B event-bus correlated review staging; no review provider port), `Ruled decision D-24` (Option A `editor-ui` review handler as sole staged approver via `gnosis-store.approveStagedBatch`; `refactor-cascade` registers no committer), `Ruled decision D-30` (optional agent work fences: closed `emerald-agent-fence/1` policy/envelope model, intersection-only effective fence, default-deny projection/section scopes, review binding lock; FR-EMERALD-02), `Ruled decision D-31` (Git management pane: `GitPort`, operator Git profile catalog, local Git sync contracts, homogeneous staged review items and reviewed committed-source deletion, explicit human-origin staging allowance; FR-EMERALD-03).
 
 ## 1. Provides
 
@@ -10,15 +10,16 @@
 - Structured log record shape and redaction helper used at every boundary, including deterministic path-shape masking and structured detail whitelisting.
 - Pure validators: closed objects, strings, ids, project-relative paths, bounded arrays/JSON payloads, canonical JSON serialization (reject prototype-polluting keys, duplicate keys, lone surrogates, non-finite numbers).
 - AI permission tier model and gate helper (`AiTier`, canonical ascending order, `requireAiTier` -> `AiTierDenied`) matching canonical `aiTiers` and `toolCatalog[].minAiTier`.
-- Review Required contract types and pure validators: `ChangeOrigin` (`llm`/`mcp`/`human`), `PendingReview` (`priorState: 'existing' | 'absent'`; stale tombstone lifecycle), unified `ReviewTarget`/`ReviewHighlightRange`/`ReviewHighlight`, `ReviewStageResult`, `ReviewStageRequest`/`ReviewStageReply` for canonical event-bus staging events `emerald.review.stageRequest`/`emerald.review.stageReply`, `PendingReviewStatus`, `ReviewFilter`, `ReviewBulkSnapshot` (bulk ordering `projectId asc, reviewId asc`), `ReviewAction`/`ReviewBulkAction`/`ReviewComment`, `ReviewAgentFeedback`, `ReviewPolicy`, canonical `ReviewEventName` and `ReviewStageEventName` values, review comment redaction/feedback helper (`redactReviewCommentForLog`, `buildReviewAgentFeedback`), stage request/reply/result validators, and D-20 review action authority helper (`requireReviewActionAuthority`). Pending review storage itself is owned by `editor-ui` and is non-authoritative; no review-storage/staging provider port exists (D-23).
+- Review Required contract types and pure validators: `ChangeOrigin` (`llm`/`mcp`/`human`), `PendingReview` (`priorState: 'existing' | 'absent'`; stale tombstone lifecycle), unified `ReviewTarget`/`ReviewHighlightRange`/`ReviewHighlight`, `ReviewStageResult`, `ReviewStageRequest`/`ReviewStageReply` for canonical event-bus staging events `emerald.review.stageRequest`/`emerald.review.stageReply`, `PendingReviewStatus`, `ReviewFilter`, `ReviewBulkSnapshot` (bulk ordering `projectId asc, reviewId asc`), `ReviewAction`/`ReviewBulkAction`/`ReviewComment`, `ReviewAgentFeedback`, `ReviewPolicy`, canonical `ReviewEventName` and `ReviewStageEventName` values, review comment redaction/feedback helper (`redactReviewCommentForLog`, `buildReviewAgentFeedback`), stage request/reply/result validators, and D-20 review action authority helper (`requireReviewActionAuthority`). D-31 extends `ReviewTarget` with closed optional change/item-kind `changeKind` (`modify`/`add`/`delete`) plus delete-only `manifestBaseRevision`, adds closed Git review candidate kinds (`git-import-modify`, `git-import-add`, `git-import-delete`), `GitImportStageResult` multi-item stage result and `GitReviewCandidate` validation helpers, and constants/validators aligned to canonical `reviewPolicy.explicitHumanStaging` (`emerald.git.import_apply` always staged; human window admin may approve their own staged Git import; agent/LLM/MCP self-approval remains denied); existing unfenced review validation/behavior and D-30 fence binding/`fenceScope` semantics are preserved and no review port is added. Pending review storage itself is owned by `editor-ui` and is non-authoritative; no review-storage/staging provider port exists (D-23).
 - D-30 optional agent work fence contract: closed `emerald-agent-fence/1` types `AgentFencePolicySnapshot`, `AgentFencePolicy`, `AgentFenceIdentityMatch`, `AgentFenceFileRule`, `AgentFenceReadMode`, `AgentFenceWriteMode`, `AgentFenceLineRange`, `AgentFenceLineAnchor`, `AgentFenceSection`, `AgentFenceDeclarationSelector`, `AgentFenceDerivedRule`, `AgentFenceRequestEnvelope`, `AgentFenceIdentity`, `AgentFenceContext`, `AgentFenceAnchorResolver`, and non-secret `AgentFenceReviewBinding`; pure validators for snapshot/policy/envelope/context/identity/binding, deterministic snapshot and request-envelope digests, intersection evaluator (blanket ∩ principal ∩ request-scoped, narrowing only), path matching (project-relative segment-safe exact/prefix/exclude), read/write/section/signature/derived/test-run predicates, and review-binding comparison helpers. Fence contract fields are added to shared `PendingReview`/`ReviewStageRequest` (optional binding, required for fenced agents), `ToolInvocation` (optional trusted `requestFence`), `ToolGate`/`ToolContext` (required `fence` with inactive default), and an optional `PrincipalResolver.resolveFence` seam (concrete resolver owned by `mcp-contract`). No new provider port is added (D-05 unchanged); canonical `agentFence` is the single source for schema, modes, derived kinds, digest rule, refusal `AgentFenceDenied`, and limits `MAX_FENCE_POLICIES`/`MAX_FENCE_RULES`/`MAX_FENCE_RANGES`/`MAX_FENCE_REQUEST_BYTES`.
+- D-31 Git management shared contracts: closed `GitProfileSummary`, `GitProfileRecord` (opaque `worktreeRootRef`/optional `gitDirRef`, allowed path prefixes/extensions/exclusions, readOnly, optional operator commit author, approval metadata; no host paths, remotes, or credentials), injected trusted `GitProfileCatalog` seam (not a canonical provider port), `GitPort` provider port with closed request/result/validator types for canonical operations `status`, `diff`, `log`, `branches`, `stage`, `unstage`, `commit`, `checkout`, `listFiles`, `readFile`, `writeFile` (bounded diff/log/status/branch/list/read/write shapes by canonical Git limits; project-relative `.git`-free worktree paths only; no host paths), sync preview/apply request/result shapes, single-use preview token/expiry bounds, closed Git review candidate kinds/`GitImportStageResult`, `GitChangedEvent` metadata-only shape, and `GIT_RESERVED_ARG_KEYS` shared reserved-key constant/validator aligned to canonical `contracts.gitManagement.reservedArgKeys` as the single source (canonical `agentFence.reservedArgKeys` stays fail-closed; Git business args use `worktreePaths` for path lists). Canonical refusals `GitProfileNotFound` and `GitWorktreeDirty` and canonical limits `MAX_GIT_PROFILES`, `MAX_GIT_PROCESS_TIMEOUT_MS`, `MAX_GIT_OUTPUT_BYTES`, `MAX_GIT_STDERR_BYTES`, `MAX_GIT_DIFF_FILES`, `MAX_GIT_DIFF_LINES`, `MAX_GIT_LOG_ENTRIES`, `MAX_GIT_FILES`, `MAX_GIT_BRANCHES`, `MAX_GIT_PATHS_PER_OP`, `MAX_GIT_SYNC_FILES`, `MAX_GIT_PREVIEW_AGE_MS`, `MAX_ACTIVE_GIT_PREVIEWS`, `MAX_GIT_COMMIT_MESSAGE_CHARS` are the single source; no invented refusal or limit names are used.
 - Graph/wire contract types that keep base Gnosis node kinds (`Content`) distinct from capital-first ontology annotation types (`Block`, `Line`, `Declaration`, `Invocation`), and the D-07 `CompiledExport` result shape (`text`, `sha256`, `lineCount`, `revision`).
-- Provider port interfaces consumed by modules: `CodeStorePort`, `CodeGraphPort`, `ProjectFsPort`, `EmbeddingPort`, `AttributionPort`, `TestRunnerPort`, `ToolCatalogPort`, plus `ClockPort`, `IdPort`, `IdKind`/`IdSequence` including the `review` kind; every operation listed in canonical `providerPorts` is present on its port. `CodeStorePort.approveStagedBatch` is the sole staged-approval commit path (D-24); no review provider port is added to the canonical provider-port set.
+- Provider port interfaces consumed by modules: `CodeStorePort`, `CodeGraphPort`, `ProjectFsPort`, `EmbeddingPort`, `AttributionPort`, `TestRunnerPort`, `ToolCatalogPort`, `GitPort`, plus `ClockPort`, `IdPort`, `IdKind`/`IdSequence` including the `review` kind; every operation listed in canonical `providerPorts` is present on its port. `CodeStorePort.approveStagedBatch` is the sole staged-approval commit path (D-24); `CodeStorePort.approveStagedDeletion` is the sole reviewed committed-source deletion commit path (D-24/D-31) called only by the `editor-ui` human-window-admin review handler; `deleteSourceDocument` remains optional orphan compensation for an uncommitted failed-import orphan and is never reused for committed source deletion. No review provider port or Git-profile provider port is added to the canonical provider-port set.
 - Canonical reference loaders/types generated from `strata/canonical/*.json` (runtime copies are compile-time constants; docs generator is the prose view).
 
 ## 2. Consumes
 
-Only `strata/canonical/*.json` as the single source for refusal names, limits, AI tiers, tool names, layout ids, faults, attack vectors, and D-30 agent-fence schema/modes/derived scopes/digest rule (`contracts.agentFence`). It consumes no sibling implementation.
+Only `strata/canonical/*.json` as the single source for refusal names, limits, AI tiers, tool names, layout ids, faults, attack vectors, D-30 agent-fence schema/modes/derived scopes/digest rule (`contracts.agentFence`), D-31 Git management contracts (`contracts.gitManagement`, `providerPorts[GitPort]`, canonical `emerald-git` tools/event, `reviewPolicy.explicitHumanStaging`, Git limits/refusals/faults/vectors/battery). It consumes no sibling implementation. `GIT_RESERVED_ARG_KEYS` mirrors canonical `contracts.gitManagement.reservedArgKeys` as the single source; canonical `agentFence.reservedArgKeys` remains fail-closed and Git business args use `worktreePaths` for path lists.
 
 ## 3. Public surface (planned types)
 
@@ -81,6 +82,7 @@ export function mapAuthorship(principal: { kind: 'human' | 'agent'; roles: reado
 export type ChangeOrigin = 'llm' | 'mcp' | 'human'
 export function validateChangeOrigin(value: unknown, ctx: CorrelationContext): Outcome<ChangeOrigin>
 export function shouldStageForReview(policy: ReviewPolicy, origin: ChangeOrigin, tool: string): Outcome<boolean>
+  // D-31: canonical explicitHumanStaging tools (emerald.git.import_apply) always return true regardless of reviewRequired/origin; existing llm/mcp gating and human-direct false behavior are preserved otherwise
 
 export type PendingReviewStatus = 'pending' | 'approved' | 'rejected' | 'revise-requested' | 'stale'
 export type ReviewAction = 'approve' | 'revise' | 'reject'
@@ -108,6 +110,7 @@ export interface ReviewHighlight {  // unified highlight shape for stage results
   path?: string
   ranges: ReviewHighlightRange[]
 }
+export type ReviewTargetChangeKind = 'modify' | 'add' | 'delete'
 export interface ReviewTarget {
   documentId: string
   path?: string
@@ -116,6 +119,8 @@ export interface ReviewTarget {
   candidateGraphHash: string
   highlightRanges: ReviewHighlightRange[]
   priorState: 'existing' | 'absent'
+  changeKind?: ReviewTargetChangeKind    // D-31 optional closed item kind; absent preserves legacy D-19 target validation/behavior
+  manifestBaseRevision?: number          // D-31 delete-only extension: required iff changeKind === 'delete'; forbidden otherwise
 }
 export interface ReviewActingAgent {
   principalId: string
@@ -129,7 +134,7 @@ export interface PendingReview {
   origin: ChangeOrigin               // llm/mcp gated by Review Required; human only when explicitly routed
   actingAgent: ReviewActingAgent     // bound from trusted transport/gate context, never args
   target: ReviewTarget[]
-  candidateChange: unknown | null    // bounded by MAX_GRAPH_PAYLOAD_BYTES; non-authoritative; null on stale tombstone
+  candidateChange: unknown | null    // bounded by MAX_GRAPH_PAYLOAD_BYTES; non-authoritative; null on stale tombstone; D-31 Git import uses closed GitReviewCandidate kinds (git-import-modify/git-import-add/git-import-delete)
   createdAt: string                  // ISO-8601 UTC from ClockPort
   expiresAt: string                  // required; within MAX_PENDING_REVIEW_AGE_MS of createdAt
   status: PendingReviewStatus
@@ -146,7 +151,7 @@ export interface ReviewStageRequest { // payload of canonical event emerald.revi
   origin: ChangeOrigin               // llm/mcp gated; human only when explicitly routed by trusted owner
   actingAgent: ReviewActingAgent     // trusted transport/gate context, never business args
   target: ReviewTarget[]
-  candidateChange: unknown           // bounded by MAX_GRAPH_PAYLOAD_BYTES; staging never mutates authority
+  candidateChange: unknown           // bounded by MAX_GRAPH_PAYLOAD_BYTES; staging never mutates authority; D-31 Git import must validate as closed GitReviewCandidate kind
   createdAt: string                  // ISO-8601 UTC from ClockPort
   expiresAt: string                  // required; <= createdAt + MAX_PENDING_REVIEW_AGE_MS
   correlationId: string
@@ -292,6 +297,11 @@ export interface ReviewPolicy {
     stageRequest: 'emerald.review.stageRequest'
     stageReply: 'emerald.review.stageReply'
   }
+  explicitHumanStaging: {              // canonical reviewPolicy.explicitHumanStaging (D-31)
+    tools: readonly ['emerald.git.import_apply']
+    allowSameHumanApproval: true
+    note: string
+  }
   events: readonly ReviewEventName[]
   designStatus: string
   enabled?: boolean                 // runtime operator snapshot; absent = enabled
@@ -306,10 +316,31 @@ export function validateReviewStageReply(value: unknown, ctx: CorrelationContext
 export function validateReviewComment(value: unknown, ctx: CorrelationContext): Outcome<string | undefined>
 export function validateReviewFilter(value: unknown, ctx: CorrelationContext): Outcome<ReviewFilter>
 export function validateReviewBulkSnapshot(value: unknown, ctx: CorrelationContext): Outcome<ReviewBulkSnapshot>
-export function requireReviewActionAuthority(caller: TrustedCallerContext, action: ReviewAction | ReviewBulkAction, actingAgentPrincipalId?: string): Outcome<true>
+export function requireReviewActionAuthority(caller: TrustedCallerContext, action: ReviewAction | ReviewBulkAction, actingAgentPrincipalId?: string, selfApproval?: ReviewSelfApprovalInput): Outcome<true>
+  // D-31: same-human self-approval allowed only when evaluateHumanSelfApproval returns true (canonical explicitHumanStaging tool, human origin, approve action, Git import candidate, human actor); all other self-approval remains NotAuthorized
 export function redactReviewCommentForLog(comment: string): string
 export function buildReviewAgentFeedback(input: { review: PendingReview; action: ReviewAction; comment?: string; at: string }): Outcome<ReviewAgentFeedback | null>
 export function buildReviewHighlights(targets: ReviewTarget[]): Outcome<ReviewHighlight[]>
+
+// ---- D-31 review extensions: explicit human staging/self-approval, Git candidates, multi-item stage result, deletion target ----
+export type GitReviewCandidateKind = 'git-import-modify' | 'git-import-add' | 'git-import-delete'
+export const GIT_REVIEW_CANDIDATE_KINDS: readonly ['git-import-modify', 'git-import-add', 'git-import-delete']
+export const EXPLICIT_HUMAN_STAGING_TOOLS: readonly string[] // canonical reviewPolicy.explicitHumanStaging.tools (['emerald.git.import_apply'])
+export const ALLOW_SAME_HUMAN_APPROVAL: boolean            // canonical reviewPolicy.explicitHumanStaging.allowSameHumanApproval (true)
+export const REVIEW_SELF_APPROVAL_DENIED = true
+export interface ReviewSelfApprovalInput {
+  readonly reviewOrigin: ChangeOrigin
+  readonly action: ReviewAction | ReviewBulkAction
+  readonly tool: string
+  readonly candidateKind?: GitReviewCandidateKind
+  readonly actingAgentKind?: 'human' | 'agent'
+}
+export function isExplicitHumanStagingTool(value: unknown, ctx: CorrelationContext): Outcome<boolean>
+export function evaluateHumanSelfApproval(input: ReviewSelfApprovalInput, ctx: CorrelationContext): Outcome<boolean>
+export function validateReviewTargetDeletionExtension(value: unknown, ctx: CorrelationContext): Outcome<{ changeKind: 'delete'; path: string; manifestBaseRevision: number }>
+export function validateReviewTargetsForGitCandidate(targets: readonly ReviewTarget[], candidate: GitReviewCandidate, ctx: CorrelationContext): Outcome<true>
+export function validateGitReviewStageRequest(value: unknown, ctx: CorrelationContext, opts?: { expectedFence?: AgentFenceReviewBinding; requireFence?: boolean }): Outcome<{ request: ReviewStageRequest; candidate: GitReviewCandidate }>
+export function validateGitImportStageResult(value: unknown, ctx: CorrelationContext): Outcome<GitImportStageResult>
 
 // ---- D-30 optional agent work fence (closed emerald-agent-fence/1 contract; canonical contracts.agentFence) ----
 export type AgentFenceSchema = 'emerald-agent-fence/1'
@@ -568,7 +599,8 @@ export interface CodeStorePort {
   createSourceDocument(input: CreateSourceDocumentInput): Promise<Outcome<{ documentId: string; revision: number; status: 'created' | 'reconciled' }>>
   deleteSourceDocument(input: { documentId: string; correlationId: string }): Promise<Outcome<true>> // optional compensation for an uncommitted failed-import orphan
   approveNewSourceDocument(input: ApproveNewSourceDocumentInput): Promise<Outcome<NewSourceDocumentReceipt>>
-  approveStagedBatch(input: ApproveStagedBatchInput): Promise<Outcome<BatchReceipt>>
+  approveStagedBatch(input: ApproveStagedBatchInput): Promise<Outcome<BatchReceipt>> // D-31 extended for homogeneous Git import modify batch items via validated review targets/candidates
+  approveStagedDeletion(input: ApproveStagedDeletionInput): Promise<Outcome<StagedDeletionReceipt>> // D-31 reviewed committed-source deletion; editor-ui human-window-admin review handler sole caller; atomic manifest removal + document deletion; zero mutation on conflict; lost-reply reconciliation
   approvePendingFact(input: ApprovePendingFactInput): Promise<Outcome<FactView>>
   commitFile(input: CommitFileInput): Promise<Outcome<CommitReceipt>>
   commitBatch(input: CommitBatchInput): Promise<Outcome<BatchReceipt>>
@@ -662,6 +694,231 @@ export interface ProjectFsPort {
   scanImportRoot(input: ScanInput, deps?: FsDeps): Promise<Outcome<ImportFileRef[]>>
   readImportFile(input: ReadImportInput, deps?: FsDeps): Promise<Outcome<ImportFileBytes>>
 }
+
+// ---- D-31 Git management shared contracts (canonical contracts.gitManagement; GitPort provider) ----
+export type GitProfileId = string        // opaque bounded id; no host path separators; never an absolute/relative host path
+export type GitOpaqueRef = string        // opaque bounded root/git-dir ref (worktreeRootRef/gitDirRef); never a host path; absolute root never returned/logged/rendered
+export type GitBranchName = string       // bounded safe local branch ref grammar; no option-like leading '-', no '..', no control/whitespace/path escape
+export type GitCommitSha = string        // bounded lowercase hex commit id grammar
+export interface GitCommitAuthor { readonly name: string; readonly email: string }
+export interface GitProfileSummary {
+  readonly profileId: GitProfileId
+  readonly label: string
+  readonly projectId: string
+  readonly readOnly: boolean
+}
+export interface GitProfileRecord extends GitProfileSummary {
+  readonly worktreeRootRef: GitOpaqueRef
+  readonly gitDirRef?: GitOpaqueRef
+  readonly allowedPathPrefixes: readonly string[]
+  readonly allowedExtensions: readonly string[]
+  readonly excludePaths: readonly string[]
+  readonly commitAuthor?: GitCommitAuthor
+  readonly approvedBy: string
+  readonly approvedAt: string
+}
+export interface GitProfileCatalog { // injected trusted operator profile seam; NOT a canonical provider port (operator snapshot human-window-admin settings/IPC only)
+  list(ctx: CorrelationContext): Outcome<readonly GitProfileSummary[]>
+  get(profileId: GitProfileId, ctx: CorrelationContext): Outcome<GitProfileRecord> // absent/unknown/unapproved -> GitProfileNotFound
+}
+export interface GitOpInput extends CorrelationContext { readonly profileId: GitProfileId }
+export interface GitStatusInput extends GitOpInput { readonly includeUntracked?: boolean }
+export type GitStatusCode = 'unmodified' | 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked' | 'conflicted' | 'ignored' | 'type-changed'
+export interface GitStatusEntry { readonly path: string; readonly indexStatus: GitStatusCode; readonly worktreeStatus: GitStatusCode; readonly conflict: boolean }
+export interface GitStatusResult {
+  readonly profileId: GitProfileId
+  readonly branch: string | null
+  readonly detached: boolean
+  readonly clean: boolean
+  readonly headCommit?: GitCommitSha
+  readonly entries: readonly GitStatusEntry[] // <= MAX_GIT_FILES; bounded status shape
+  readonly truncated: boolean
+}
+export type GitDiffMode = 'worktree' | 'staged' | 'commit'
+export interface GitDiffInput extends GitOpInput { readonly mode: GitDiffMode; readonly commit?: GitCommitSha; readonly paths?: readonly string[] } // paths <= MAX_GIT_PATHS_PER_OP; commit required iff mode === 'commit'
+export interface GitDiffLine { readonly kind: 'context' | 'add' | 'remove'; readonly text: string; readonly oldLine?: number; readonly newLine?: number }
+export interface GitDiffHunk { readonly oldStart: number; readonly oldLines: number; readonly newStart: number; readonly newLines: number; readonly lines: readonly GitDiffLine[] }
+export interface GitDiffFile { readonly path: string; readonly previousPath?: string; readonly status: GitStatusCode; readonly binary: boolean; readonly hunks: readonly GitDiffHunk[] }
+export interface GitDiffResult {
+  readonly profileId: GitProfileId
+  readonly mode: GitDiffMode
+  readonly files: readonly GitDiffFile[] // <= MAX_GIT_DIFF_FILES
+  readonly totalFiles: number
+  readonly totalLines: number             // <= MAX_GIT_DIFF_LINES
+  readonly truncated: boolean
+}
+export interface GitLogInput extends GitOpInput { readonly limit?: number; readonly ref?: GitBranchName | GitCommitSha } // limit <= MAX_GIT_LOG_ENTRIES
+export interface GitLogEntry { readonly commit: GitCommitSha; readonly subject: string; readonly authorName: string; readonly authoredAt: string; readonly parents: readonly GitCommitSha[] }
+export interface GitLogResult { readonly profileId: GitProfileId; readonly entries: readonly GitLogEntry[]; readonly truncated: boolean } // <= MAX_GIT_LOG_ENTRIES
+export interface GitBranchesInput extends GitOpInput {}
+export interface GitBranchEntry { readonly name: GitBranchName; readonly current: boolean; readonly commit: GitCommitSha }
+export interface GitBranchesResult { readonly profileId: GitProfileId; readonly branches: readonly GitBranchEntry[]; readonly current: string | null; readonly detached: boolean; readonly truncated: boolean } // <= MAX_GIT_BRANCHES
+export interface GitStageInput extends GitOpInput { readonly paths: readonly string[] } // 1..MAX_GIT_PATHS_PER_OP validated .git-free project-relative worktree paths
+export interface GitStageResult { readonly profileId: GitProfileId; readonly stagedPaths: readonly string[]; readonly clean: boolean }
+export interface GitUnstageInput extends GitOpInput { readonly paths: readonly string[] } // 1..MAX_GIT_PATHS_PER_OP validated .git-free project-relative worktree paths
+export interface GitUnstageResult { readonly profileId: GitProfileId; readonly unstagedPaths: readonly string[]; readonly clean: boolean }
+export interface GitCommitInput extends GitOpInput { readonly message: string } // 1..MAX_GIT_COMMIT_MESSAGE_CHARS; operator profile identity; hooks/filters disabled; never logged
+export interface GitCommitResult { readonly profileId: GitProfileId; readonly commit: GitCommitSha; readonly branch: string | null; readonly filesCommitted: number }
+export type GitCheckoutTarget =
+  | { readonly kind: 'branch'; readonly branch: GitBranchName; readonly create: boolean }
+  | { readonly kind: 'commit'; readonly commit: GitCommitSha }
+export interface GitCheckoutInput extends GitOpInput { readonly target: GitCheckoutTarget }
+export interface GitCheckoutResult { readonly profileId: GitProfileId; readonly branch: string | null; readonly detached: boolean; readonly headCommit: GitCommitSha }
+export interface GitListFilesInput extends GitOpInput { readonly includeIgnored?: boolean }
+export interface GitWorktreeFile { readonly path: string; readonly size: number; readonly sha256?: string }
+export interface GitListFilesResult { readonly profileId: GitProfileId; readonly files: readonly GitWorktreeFile[]; readonly truncated: boolean } // <= MAX_GIT_FILES
+export interface GitReadFileInput extends GitOpInput { readonly path: string }
+export interface GitReadFileResult { readonly profileId: GitProfileId; readonly path: string; readonly bytes: Uint8Array; readonly text?: string; readonly binary: boolean; readonly sha256: string; readonly size: number } // <= MAX_SOURCE_FILE_BYTES; bounded read shape; source bytes never logged
+export interface GitWriteFileInput extends GitOpInput { readonly path: string; readonly text: string; readonly expectedSha256?: string; readonly expectedAbsent?: boolean } // <= MAX_EXPORT_BYTES; atomic temp+fsync+rename expected-hash/absence check
+export interface GitWriteFileResult { readonly profileId: GitProfileId; readonly path: string; readonly sha256: string; readonly size: number; readonly written: boolean }
+export interface GitPort { // canonical provider port implemented by git-management; local approved worktrees only; no network/remotes/credentials
+  status(input: GitStatusInput): Promise<Outcome<GitStatusResult>>
+  diff(input: GitDiffInput): Promise<Outcome<GitDiffResult>>
+  log(input: GitLogInput): Promise<Outcome<GitLogResult>>
+  branches(input: GitBranchesInput): Promise<Outcome<GitBranchesResult>>
+  stage(input: GitStageInput): Promise<Outcome<GitStageResult>>
+  unstage(input: GitUnstageInput): Promise<Outcome<GitUnstageResult>>
+  commit(input: GitCommitInput): Promise<Outcome<GitCommitResult>>
+  checkout(input: GitCheckoutInput): Promise<Outcome<GitCheckoutResult>>
+  listFiles(input: GitListFilesInput): Promise<Outcome<GitListFilesResult>>
+  readFile(input: GitReadFileInput): Promise<Outcome<GitReadFileResult>>
+  writeFile(input: GitWriteFileInput): Promise<Outcome<GitWriteFileResult>>
+}
+export interface GitSyncConflict { readonly path: string; readonly kind: 'worktree-drift' | 'gnosis-drift' | 'dirty-worktree' | 'unsupported' | 'existing-path' | 'parse-failed'; readonly detail?: string } // detail redacted/bounded; no host path/source
+export interface GitExportPreviewInput extends CorrelationContext { readonly profileId: GitProfileId; readonly projectId: string; readonly paths?: readonly string[] } // paths <= MAX_GIT_SYNC_FILES validated project paths
+export interface GitExportPlanItem {
+  readonly path: string
+  readonly documentId: string
+  readonly baseRevision: number
+  readonly graphHash: string
+  readonly exportSha256: string
+  readonly lineCount: number
+  readonly expectedWorktreeSha256?: string
+  readonly action: 'create' | 'overwrite' | 'unchanged'
+}
+export interface GitExportPreviewResult {
+  readonly profileId: GitProfileId
+  readonly projectId: string
+  readonly items: readonly GitExportPlanItem[] // <= MAX_GIT_SYNC_FILES
+  readonly conflicts: readonly GitSyncConflict[]
+  readonly previewToken: string                // single-use opaque preview token; bounded; never authority
+  readonly expiresAt: string                   // <= createdAt + MAX_GIT_PREVIEW_AGE_MS; active previews bounded by MAX_ACTIVE_GIT_PREVIEWS (git-management store)
+  readonly correlationId: string
+}
+export interface GitImportPreviewInput extends CorrelationContext { readonly profileId: GitProfileId; readonly projectId: string }
+export type GitImportClassification = 'add' | 'modify' | 'delete' | 'unchanged' | 'unsupported' | 'binary' | 'oversize' | 'parse-failed' | 'conflict'
+export interface GitImportPlanItem {
+  readonly path: string
+  readonly classification: GitImportClassification
+  readonly candidateKind?: GitReviewCandidateKind
+  readonly documentId?: string
+  readonly baseRevision?: number
+  readonly graphHash?: string
+  readonly candidateGraphHash?: string
+  readonly manifestBaseRevision?: number
+}
+export interface GitImportPreviewResult {
+  readonly profileId: GitProfileId
+  readonly projectId: string
+  readonly items: readonly GitImportPlanItem[] // <= MAX_GIT_SYNC_FILES
+  readonly conflicts: readonly GitSyncConflict[]
+  readonly previewToken: string                // single-use opaque preview token; bounded; never authority
+  readonly expiresAt: string                   // <= createdAt + MAX_GIT_PREVIEW_AGE_MS
+  readonly correlationId: string
+}
+export interface GitExportApplyInput extends CorrelationContext { readonly profileId: GitProfileId; readonly projectId: string; readonly previewToken: string; readonly expectedPlanHash: string }
+export interface GitExportApplyResult {
+  readonly profileId: GitProfileId
+  readonly projectId: string
+  readonly writtenPaths: readonly string[]    // <= MAX_GIT_SYNC_FILES; atomic worktree writes only
+  readonly unchangedPaths: readonly string[]
+  readonly gnosisAuthorityMutated: false
+  readonly correlationId: string
+}
+export interface GitImportApplyInput extends CorrelationContext { readonly profileId: GitProfileId; readonly projectId: string; readonly previewToken: string; readonly expectedPlanHash: string }
+export interface GitImportStageItemResult {
+  readonly candidateKind: GitReviewCandidateKind
+  readonly paths: readonly string[]           // deterministic: one path for add/delete; sorted paths for the single modify batch item
+  readonly status: 'review-required'
+  readonly reviewId: string
+  readonly highlights: ReviewHighlight[]
+  readonly targets: ReviewTarget[]
+  readonly expiresAt: string
+}
+export interface GitImportStageResult { // multi-item homogeneous staging result: one modify batch item, one add item per file, one delete item per file; zero Gnosis/Git mutation
+  readonly status: 'review-required'
+  readonly profileId: GitProfileId
+  readonly projectId: string
+  readonly items: readonly GitImportStageItemResult[] // 1..MAX_GIT_SYNC_FILES
+  readonly stagedCount: number
+  readonly zeroAuthorityMutation: true
+  readonly correlationId: string
+  readonly requestId?: string
+}
+export interface GitImportApplyResult {
+  readonly profileId: GitProfileId
+  readonly projectId: string
+  readonly previewToken: string
+  readonly stage: GitImportStageResult
+  readonly authorityMutated: false
+  readonly correlationId: string
+}
+export interface GitImportModifyFileCandidate { readonly path: string; readonly documentId: string; readonly baseRevision: number; readonly graphHash: string; readonly candidateGraphHash: string; readonly candidateGraph: SourceFileGraph }
+export interface GitImportModifyCandidate { readonly candidateKind: 'git-import-modify'; readonly profileId: GitProfileId; readonly projectId: string; readonly files: readonly GitImportModifyFileCandidate[] } // 1..MAX_GIT_SYNC_FILES; one staged batch item; unique paths
+export interface GitImportAddCandidate { readonly candidateKind: 'git-import-add'; readonly profileId: GitProfileId; readonly projectId: string; readonly path: string; readonly language: string; readonly title: string; readonly tags: readonly string[]; readonly manifestBaseRevision: number; readonly candidateGraphHash: string; readonly candidateGraph: SourceFileGraph }
+export interface GitImportDeleteCandidate { readonly candidateKind: 'git-import-delete'; readonly profileId: GitProfileId; readonly projectId: string; readonly path: string; readonly documentId: string; readonly baseRevision: number; readonly graphHash: string; readonly candidateGraphHash: string; readonly manifestBaseRevision: number }
+export type GitReviewCandidate = GitImportModifyCandidate | GitImportAddCandidate | GitImportDeleteCandidate
+export interface ApproveStagedDeletionInput {
+  readonly reviewId: string
+  readonly correlationId: string
+  readonly projectId: string
+  readonly documentId: string
+  readonly path: string
+  readonly manifestBaseRevision: number
+  readonly expectedRevision: number
+  readonly expectedGraphHash: string
+}
+export interface StagedDeletionReceipt {
+  readonly projectId: string
+  readonly documentId: string
+  readonly path: string
+  readonly manifestDocumentId: string
+  readonly manifestRevision: number
+  readonly status: 'deleted' | 'reconciled' // lost-reply reconciliation returns reconciled; zero duplicate deletion
+  readonly deleted: true
+}
+export interface GitChangedEvent {
+  readonly event: 'emerald.git.changed'
+  readonly profileId: GitProfileId
+  readonly projectId: string
+  readonly operation: 'status' | 'diff' | 'log' | 'branches' | 'stage' | 'unstage' | 'commit' | 'checkout' | 'export-preview' | 'export-apply' | 'import-preview' | 'import-apply'
+  readonly headCommit?: GitCommitSha
+  readonly correlationId: string
+  readonly requestId?: string
+  readonly at: string
+}
+export const GIT_RESERVED_ARG_KEYS: readonly string[]
+// canonical mirror of contracts.gitManagement.reservedArgKeys (root/worktree/repo paths, gitDir, remote/url/credential, hooks/config/filter/fsmonitor, command/executable/env/shell/cwd, profile/approval/source/diff/stderr/stdout); tool business arg for path lists is worktreePaths, internal GitPort DTO field is paths
+export function validateGitProfileId(value: unknown, ctx: CorrelationContext): Outcome<GitProfileId>
+export function validateGitOpaqueRef(value: unknown, ctx: CorrelationContext): Outcome<GitOpaqueRef>
+export function validateGitWorktreePath(value: unknown, ctx: CorrelationContext): Outcome<string> // validateProjectPath + no '.git' path segment
+export function validateGitBranchName(value: unknown, ctx: CorrelationContext): Outcome<GitBranchName>
+export function validateGitCommitSha(value: unknown, ctx: CorrelationContext): Outcome<GitCommitSha>
+export function validateGitProfileSummary(value: unknown, ctx: CorrelationContext): Outcome<GitProfileSummary>
+export function validateGitProfileRecord(value: unknown, ctx: CorrelationContext): Outcome<GitProfileRecord>
+export function validateGitStatusResult(value: unknown, ctx: CorrelationContext): Outcome<GitStatusResult>
+export function validateGitDiffResult(value: unknown, ctx: CorrelationContext): Outcome<GitDiffResult>
+export function validateGitLogResult(value: unknown, ctx: CorrelationContext): Outcome<GitLogResult>
+export function validateGitBranchesResult(value: unknown, ctx: CorrelationContext): Outcome<GitBranchesResult>
+export function validateGitExportPreviewResult(value: unknown, ctx: CorrelationContext): Outcome<GitExportPreviewResult>
+export function validateGitImportPreviewResult(value: unknown, ctx: CorrelationContext): Outcome<GitImportPreviewResult>
+export function validateGitExportApplyInput(value: unknown, ctx: CorrelationContext): Outcome<GitExportApplyInput>
+export function validateGitImportApplyInput(value: unknown, ctx: CorrelationContext): Outcome<GitImportApplyInput>
+export function validateApproveStagedDeletionInput(value: unknown, ctx: CorrelationContext): Outcome<ApproveStagedDeletionInput>
+export function validateStagedDeletionReceipt(value: unknown, ctx: CorrelationContext): Outcome<StagedDeletionReceipt>
+export function validateGitReviewCandidate(value: unknown, ctx: CorrelationContext): Outcome<GitReviewCandidate>
+export function validateGitReviewCandidateKind(value: unknown, ctx: CorrelationContext): Outcome<GitReviewCandidateKind>
+export function validateGitChangedEvent(value: unknown, ctx: CorrelationContext): Outcome<GitChangedEvent>
 ```
 
 `CodeGraphPort.buildSymbolIndex` consumes explicit `documentIds` mapping (path -> Gnosis documentId); import declarations carry optional `moduleSpecifier`. `CodeStorePort` methods are implemented by `gnosis-store`; `CodeGraphPort` by `code-graph`; provider ports by their named owners. Ports return `Outcome`; none throws on contract inputs.
@@ -674,9 +931,10 @@ export interface ProjectFsPort {
 - **D-10 (distinct `emerald-tests` module):** `TestRunnerPort` is consumed by the separate `emerald-tests` foundation module, implementing Option A: constrained OS-sandboxed child-process runner with Node/V8 precise coverage + sampling + reporter hook, deterministic Gnosis snapshot, and validated derived `test-run` document; no source rewriting. Language-specific test instrumentation adapters are separate modules using the same port/trace contract.
 - **D-12 (language adapters):** First language slice is TypeScript/JavaScript. `code-graph` owns schema, codec, export compiler, and `ParserPort`; alternate language adapters are separate foundation modules registering through `ParserPort`, never branches in `code-graph` core. Unknown language maps to `UnsupportedLanguage`.
 - **D-17/D-18/D-21/D-22 (authenticated bridge, transport context, trusted invocation, capability lifecycle):** `InvocationHandle` is an opaque foundation-minted per tool/action value bound from authenticated transport/session/principal/roles/kind/correlation; module handlers receive it and pass `ServiceRequestOptions { invocation }` on service requests; the host mints the per-call signed `CapabilityClaims` (`v`, `aud`, `scope`, `sub`, `module`, `roles`, `kind`, `transport`, `sessionId?`, `iat`, `exp`, `jti`, `kid`) and injects auth/module/correlation headers. The bridge verifies signature/`kid`, `aud`/`scope`, module allowlist, route roles/transport, time predicates `0<exp-iat<=300000`, `exp>now` strict, `iat<=now+30000`, expiry, `jti` replay, and revocation, then derives `Authorship` solely through `mapAuthorship`; the host→bridge control channel is authenticated and carries key distribution/rotation overlap/retirement and principal/session/module/`jti` revocation, with immediate revocation on deactivation/logout (D-22). `TransportContext` (`principal`, `authorship`, `origin`, `roles`, `kind`, `transport`, `sessionId?`, `correlationId`, `requestId?`, `actor?`) is resolved by the trusted gate and never inside business tool `args`; closed business args reject `principal`, `correlationId`, `requestId`, `actor`, `origin`, `actingAgent`, `authority`, `action` as `UnknownField`. Internal port calls carry explicit correlation parameters. Capability-delivery rule (D-21/FR-FOUNDATION-01): the handler receives the opaque `InvocationHandle` as an additive second argument `handler(args, invocation)` (never a mutable `ctx` property); per-call register/consume applies, so a listener/delivery or client-half `ctx.call` without an active window-session handle cannot reach a capability-mode service. Capability policy is one per-service operator snapshot in `<userData>/provident-services.json` `capabilityPolicies.services[service]`, edited/approved only via the isolated foundation settings panel/IPC (no MCP tool); a module manifest declares the closed request member `capability: {audience, scope, keyIdRef}` (supervisor request carries only those three fields; extra capability/manifest policy fields refused `UnknownField`/`SchemaMismatch`); `keyIdRef` is a stable key-ring id so capability-key rotation over the live control channel does not require re-approval. The control channel uses dedicated OS-private spawned pipes (fd3 host->bridge, fd4 bridge->host) with separate stdout/stderr log pipes and bidirectional `controlHello`/`controlAuth` mutual authentication; external services use mutually authenticated loopback sockets. Foundation refusal names map as `service-config-malformed`/`service-lifecycle-malformed` -> `SchemaMismatch`, state `approval-required`/door `service-approval-required` -> `ApprovalRequired`, `401 unauthenticated` -> `Unauthenticated`. Under `provident-electron` `^0.5.0`, bridge routes fail closed `Unauthenticated` on missing/invalid capability or unavailable control channel with zero engine call/mutation and no connect/adopt fallback; body/args `caller`/`actor`/`authorship` overrides are `UnknownField`; capability/principal headers never enter args, logs, rendered output, or store records.
-- **D-19 (Review Required) and D-20 (review action authority):** `reviewRequired` is an operator/workspace AI permission setting independent of `AiTier`; it gates `llm`/`mcp` origins on canonical `reviewPolicy.gatedTools` (`emerald.file.save`, `emerald.file.import`, `emerald.refactor.apply`, `emerald.attribution.propose`, `emerald.fact.compile`) by staging a non-authoritative `PendingReview` with `reviewId` (`^rev-[a-f0-9]{16,64}$` from `IdPort.mint('review')`/`IdSequence.review`), `projectId`, `priorState: 'existing' | 'absent'`, unified `ReviewTarget`/`ReviewHighlight` shapes, required `expiresAt` within `MAX_PENDING_REVIEW_AGE_MS`, bounded candidate payload (`MAX_GRAPH_PAYLOAD_BYTES`), pending count cap `MAX_PENDING_REVIEWS` (full queue -> `OversizeInput`), and comment cap `MAX_REVIEW_COMMENT_CHARS`. No authority is mutated before Approve; Reject/Revise for priorState `absent` deletes nothing because staging never creates authority. Expiry/approval conflict transitions `pending -> stale`, clears `candidateChange` (`null`), retains a bounded metadata tombstone until pruning/withdraw, excludes stale from the default pending filter, and refuses late actions `ConflictError` with zero authority mutation (D-24/`reviewPolicy.pendingStore.expiryLifecycle`). `ChangeOrigin = 'llm' | 'mcp' | 'human'` is carried on trusted `TransportContext`/`ToolInvocation`/`ToolGate`/`ToolContext` and never accepted from business args; human direct edits remain normal unless explicitly routed. Review actions are canonical tools in group `emerald-review` (`emerald.review.approve`, `emerald.review.revise`, `emerald.review.reject`, `emerald.review.bulk`) callable only from an authenticated window admin (Emerald Operator authority) session (`allowedTransports:['window']`, `allowedRoles:['admin']`, `kind:'human'`, `origin:'human'`, live `sessionId`, `mcpExposed:false`, `selfApprovalDenied:true`; refusal `NotAuthorized`/`SessionRequired`); no self-approval and no review action fields in business args. Comments use `MAX_REVIEW_COMMENT_CHARS`: non-empty comments emit canonical `emerald.review.comment` with a redacted log/event copy bounded by `MAX_LOG_DETAIL_CHARS` and intact bounded feedback; Approve/Reject without comment are silent, Revise always retries. Filters are closed AND over canonical metadata only (never source text) with canonical layout filter nodes incl `targetDocument`/`timeRange`/`chips`; bulk actions carry `{filter, reviewIdSnapshot, expectedCount}`, order by `projectId asc, reviewId asc`, act only on the active snapshot, refuse `ConflictError` without mutation if the matching set changed, and are disabled on zero matches. D-20 is the narrow human-review exception to D-06 parity.
+- **D-19 (Review Required) and D-20 (review action authority):** `reviewRequired` is an operator/workspace AI permission setting independent of `AiTier`; it gates `llm`/`mcp` origins on canonical `reviewPolicy.gatedTools` (`emerald.file.save`, `emerald.file.import`, `emerald.refactor.apply`, `emerald.attribution.propose`, `emerald.fact.compile`, `emerald.git.import_apply`) by staging a non-authoritative `PendingReview` with `reviewId` (`^rev-[a-f0-9]{16,64}$` from `IdPort.mint('review')`/`IdSequence.review`), `projectId`, `priorState: 'existing' | 'absent'`, unified `ReviewTarget`/`ReviewHighlight` shapes, required `expiresAt` within `MAX_PENDING_REVIEW_AGE_MS`, bounded candidate payload (`MAX_GRAPH_PAYLOAD_BYTES`), pending count cap `MAX_PENDING_REVIEWS` (full queue -> `OversizeInput`), and comment cap `MAX_REVIEW_COMMENT_CHARS`. No authority is mutated before Approve; Reject/Revise for priorState `absent` deletes nothing because staging never creates authority. Expiry/approval conflict transitions `pending -> stale`, clears `candidateChange` (`null`), retains a bounded metadata tombstone until pruning/withdraw, excludes stale from the default pending filter, and refuses late actions `ConflictError` with zero authority mutation (D-24/`reviewPolicy.pendingStore.expiryLifecycle`). `ChangeOrigin = 'llm' | 'mcp' | 'human'` is carried on trusted `TransportContext`/`ToolInvocation`/`ToolGate`/`ToolContext` and never accepted from business args; human direct edits remain normal unless explicitly routed, except D-31 canonical `reviewPolicy.explicitHumanStaging` tools (`emerald.git.import_apply`) which are always staged for human approval regardless of `reviewRequired`/origin. Review actions are canonical tools in group `emerald-review` (`emerald.review.approve`, `emerald.review.revise`, `emerald.review.reject`, `emerald.review.bulk`) callable only from an authenticated window admin (Emerald Operator authority) session (`allowedTransports:['window']`, `allowedRoles:['admin']`, `kind:'human'`, `origin:'human'`, live `sessionId`, `mcpExposed:false`, `selfApprovalDenied:true`; refusal `NotAuthorized`/`SessionRequired`); no self-approval except the narrow D-31 human window-admin self-approval for their own staged Git import (`evaluateHumanSelfApproval`; agent/LLM/MCP self-approval and non-Git human self-approval remain denied) and no review action fields in business args. Comments use `MAX_REVIEW_COMMENT_CHARS`: non-empty comments emit canonical `emerald.review.comment` with a redacted log/event copy bounded by `MAX_LOG_DETAIL_CHARS` and intact bounded feedback; Approve/Reject without comment are silent, Revise always retries. Filters are closed AND over canonical metadata only (never source text) with canonical layout filter nodes incl `targetDocument`/`timeRange`/`chips`; bulk actions carry `{filter, reviewIdSnapshot, expectedCount}`, order by `projectId asc, reviewId asc`, act only on the active snapshot, refuse `ConflictError` without mutation if the matching set changed, and are disabled on zero matches. D-20 is the narrow human-review exception to D-06 parity.
 - **D-23 (event-bus review staging):** staging modules (`ai-tooling`, `refactor-cascade`, and editor-owned gated save/import) cross to the `editor-ui` review owner only over the foundation event bus with correlated `emerald.review.stageRequest` / `emerald.review.stageReply` events carrying closed, validated, bounded `ReviewStageRequest`/`ReviewStageReply` payloads; no `ReviewStorePort`, `ReviewStagingBoundary`, or other review provider port exists, and no sibling imports/calls occur. `editor-ui` validates, stages the non-authoritative `PendingReview`, and replies with `ReviewStageSuccessReply` (`reviewId`, `expiresAt`, `highlights`, `targets`, correlated) or `ReviewStageRefusalReply` (`refusal`); staging never mutates authority.
 - **D-24 (sole approver and stale mapping):** `editor-ui` review action handler is the sole staged-review approver and invokes `CodeStorePort.approveStagedBatch` to revalidate base revisions/graph hashes and commit one atomic batch; `refactor-cascade` registers no committer and never commits approved reviews (preview token consumed at staging). Review-approval stale/conflict returns canonical `ConflictError`, marks the review `stale` tombstone, and leaves authority intact; direct non-review `emerald.refactor.apply` keeps `CascadePlanStale`.
+- **D-31 (Git management shared contracts):** Git operates only on operator-approved local export worktrees identified by opaque `profileId`; `worktreeRootRef`/optional `gitDirRef` are opaque bounded refs and the absolute host root is never accepted from args/renderer, returned, logged, or emitted. `GitProfileSummary`/`GitProfileRecord` are closed and exclude remotes/credentials; `GitProfileCatalog` is an injected trusted operator-snapshot seam owned by human-window-admin settings/IPC, not a canonical provider port; absent/unknown/unapproved profile -> `GitProfileNotFound` (`info`). `GitPort` is the canonical provider port (`git-management`) with exactly `status`, `diff`, `log`, `branches`, `stage`, `unstage`, `commit`, `checkout`, `listFiles`, `readFile`, `writeFile` operations matching canonical `providerPorts`; every request/result is closed, `Outcome`-returning, no-throw, bounded by canonical Git limits, and uses project-relative `.git`-free paths (`validateGitWorktreePath` -> `PathInvalid`); host paths, option/ref injection, remotes, network/credential operations are refused (`OperationUnsupported` for unsupported local-only operations); readOnly profile mutation -> `ReadOnlyProject`; dirty/conflicted checkout/export -> `GitWorktreeDirty` (`warn`). `emerald.git.changed` is metadata-only (profileId/projectId/operation/headCommit/correlationIds/at; no host path/source/diff/commit body/credentials). Sync export/import preview and apply are closed; preview tokens are single-use, bounded and expire within `MAX_GIT_PREVIEW_AGE_MS` with active previews capped by `MAX_ACTIVE_GIT_PREVIEWS`; apply revalidates expected Gnosis/worktree hashes and any drift returns `ConflictError` with zero writes/Gnosis mutation. `emerald.git.import_apply` always stages homogeneous review items via D-23 (one modify batch item, one add item per file, one delete item per file; multi-item `GitImportStageResult`) using closed candidate kinds `git-import-modify`/`git-import-add`/`git-import-delete` and closed `ReviewTarget` optional `changeKind`/delete-only `manifestBaseRevision`; zero Gnosis mutation before approval. Reviewed deletion uses `CodeStorePort.approveStagedDeletion` (`reviewId`, `projectId`, `documentId`, `path`, `manifestBaseRevision`, `expectedRevision`, `expectedGraphHash`, `correlationId`) called solely by `editor-ui` human-window-admin review handler; project-locked revalidation, atomic manifest removal + document deletion, lost-reply reconciliation (`StagedDeletionReceipt.status: 'deleted' | 'reconciled'`), `ConflictError` zero mutation; `deleteSourceDocument` stays distinct optional orphan compensation. Policy aligns to canonical `reviewPolicy.explicitHumanStaging`: `emerald.git.import_apply` is always staged regardless of `reviewRequired` and human origin, and a human window admin may approve their own staged Git import; agent/LLM/MCP self-approval remains denied, D-20 human-window-admin authority is unchanged, and D-30 fence binding/`fenceScope` behavior is unchanged (first-increment Git tool default-deny is enforced at `mcp-contract` gate before any Git/Store/CodeGraph call). `GIT_RESERVED_ARG_KEYS` (root/worktree/repo paths, gitDir, remote/url/credential/credentialHelper/sshKey/hooks/config/command/executable/env/shell/cwd) are refused `UnknownField` in business args; canonical `agentFence.reservedArgKeys` admission is a coordinator action at design freeze. No new review/profile port, refusal name, limit name, or tool/event name is introduced.
 
 ## 4. Invariants
 
@@ -706,6 +964,12 @@ export interface ProjectFsPort {
 - **INV-SC-24:** D-30 path matching is project-relative, segment-safe, and canonical: `paths` match exact paths; `pathPrefixes` match the path equal to the prefix or beginning with `prefix + '/'` (never a partial path segment); `excludePaths` remove exact paths or descendants on a segment boundary after includes; malformed paths are `PathInvalid`; no wildcard/glob expansion exists; every applied layer defaults to `deny` when no rule matches or an exclusion matches. Read modes: `whole` permits all lines; `line-ranges` uses 1-based inclusive ranges within `MAX_SOURCE_FILE_LINES`; `declaration-signature` matches closed selectors (`nodeId?`/`symbolId?`/`name?`, at least one, deterministic unique resolution; ambiguous/unsupported fails closed in the owning projection helper); mixed `line-ranges`∩`declaration-signature` intersection is `deny` unless a trusted declaration-span resolver proves containment; `deny` always wins. Write modes: `whole`; `section-between-line-anchors` uses `AgentFenceSection {start,end}` anchors with canonical line-node ids `^l:[1-9][0-9]{0,8}$` and 64-lowercase-hex `textSha256`, open interval strictly between distinct anchors, anchors immutable; section containment requires anchor-identical equality unless a trusted `AgentFenceAnchorResolver` resolves both anchor pairs with `status:'resolved'` and strict order, otherwise fail closed with no numeric line fallback; missing/ambiguous/deleted/reordered/wrong-kind anchors are refused by the owning handler as `AgentFenceDenied`, and stale anchor `textSha256`/base revision/hash as `ConflictError`, both with zero mutation; section fences never authorize new-file creation/import and whole-file write requires explicit `whole` grant. Derived scopes (`fact`/`derived-document`/`test-run`) are default-deny and require explicit matching allow across every applied layer; `test-run` requires test-run write/execute allow with allowlisted `profileIds` and `whole` read coverage of every closure file.
 - **INV-SC-25:** D-30 review binding is a closed non-secret `AgentFenceReviewBinding` (`active`, `policyId?`, `policyVersion?`, `policyDigest?`, `principalId?`, `requestScoped`, `requestDigest?` when `requestScoped`; never file rules/paths/source/envelope/approval metadata) carried optionally on `ReviewStageRequest` and `PendingReview` for backward-compatible unfenced/human staging and required when the gate/handler reports an active fence (`MissingField` if absent; forged/mismatched binding `InvalidArgument`). `editor-ui` revalidates the binding against current resolved policy at staging and approval; narrowing, revocation, or any digest/policy/principal/request change makes the review `stale` via `ConflictError` with zero authority mutation (`requireAgentFenceReviewCurrent`). Human window-admin D-20 approval remains unfenced and unchanged, can commit only within the staged/current fence, and can never widen it.
 - **INV-SC-26:** D-30 fence refusals emit one structured redacted log record at the owning boundary (`AgentFenceDenied` at `warn`; malformed-policy/scope refusals use their canonical metadata; `ApprovalRequired`/`SchemaMismatch`/input refusals as mapped) with `correlationId`/`requestId`, trusted actor principal id (never token), bounded opaque policy id/digest subjects where applicable, and generic detail; logs/refusals never include source text, excluded paths/sections/anchors/ranges, raw host paths, policy body, tokens/capability material, or stack traces. `AGENT_FENCE_RESERVED_ARG_KEYS` in business args are `UnknownField`, and no fence evaluation mutates input or state.
+- **INV-SC-27:** D-31 Git profiles are closed operator-approved `GitProfileSummary`/`GitProfileRecord` objects bounded by `MAX_GIT_PROFILES`; `worktreeRootRef`/`gitDirRef` are opaque bounded refs (never host paths), absolute host roots never enter args/logs/events/renders, remote/credential fields are refused `UnknownField`, `GitProfileCatalog` is an injected seam and not a canonical provider port, and absent/unknown/unapproved profile resolves `GitProfileNotFound` (`info`) with zero Git/Store/Graph call.
+- **INV-SC-28:** D-31 `GitPort` declares exactly the canonical `status`, `diff`, `log`, `branches`, `stage`, `unstage`, `commit`, `checkout`, `listFiles`, `readFile`, `writeFile` operations; all requests/results are closed, bounded by canonical Git limits, local-only (`OperationUnsupported` for network/remote/submodule/credential operations), and never accept host paths, caller-controlled options, environment, hooks, config, executable, or shell fields. Worktree paths are project-relative via `validateGitWorktreePath` (`.git` segments refused `PathInvalid`; containment owned by `git-management`); dirty/conflicted mutations refuse `GitWorktreeDirty`; readOnly profile mutation refuses `ReadOnlyProject`; no raw stderr/argv/env/host path/credential/source/diff/commit body leaks to logs/errors/events (bounded structured diff tool output is never logged).
+- **INV-SC-29:** D-31 sync preview/apply request/result shapes are closed; preview tokens are single-use opaque non-authority references expiring within `MAX_GIT_PREVIEW_AGE_MS` with active previews capped by `MAX_ACTIVE_GIT_PREVIEWS`; export preview/apply and import preview/apply revalidate Gnosis revisions/graph hashes/export hashes and worktree expected hashes/absence, returning `ConflictError` with zero worktree/Gnosis writes on drift. `emerald.git.import_apply` always stages homogeneous review items through D-23 (one modify batch item, one add per new file, one delete per deleted file; `GitImportStageResult` bounded by `MAX_GIT_SYNC_FILES`) with closed candidate kinds `git-import-modify`/`git-import-add`/`git-import-delete` and zero Gnosis mutation before approval; mixed change kinds are not one global atomic batch.
+- **INV-SC-30:** D-31 reviewed committed-source deletion extends `ReviewTarget` with optional closed `changeKind` (`modify`/`add`/`delete`) and delete-only required `manifestBaseRevision` without weakening legacy validation when `changeKind` is absent; delete targets require `priorState: 'existing'`, `path`, and `manifestBaseRevision`. `CodeStorePort.approveStagedDeletion` validates `reviewId`, `correlationId`, `projectId`, `documentId`, `path`, `manifestBaseRevision`, `expectedRevision`, and `expectedGraphHash`; it is called solely by the `editor-ui` human-window-admin review handler, project-locks and revalidates manifest/document/path bindings, atomically removes the manifest entry and deletes the committed document, reconciles lost replies via `StagedDeletionReceipt.status: 'deleted' | 'reconciled'`, and returns `ConflictError` with zero mutation on stale/conflict. `deleteSourceDocument` remains optional orphan compensation for an uncommitted failed-import orphan and is never reused for committed source deletion; no review provider port is added.
+- **INV-SC-31:** D-31 explicit human-origin staging allowance aligns to canonical `reviewPolicy.explicitHumanStaging` (`EXPLICIT_HUMAN_STAGING_TOOLS`, `ALLOW_SAME_HUMAN_APPROVAL`): `emerald.git.import_apply` is always staged for human approval regardless of the general `reviewRequired` setting and for every origin. A human window admin (Emerald Operator authority) may approve their own staged Git import only when `evaluateHumanSelfApproval` proves human origin, `approve` action, canonical explicit-staging tool, Git import candidate kind, and human acting agent; agent/LLM/MCP self-approval remains `NotAuthorized`, non-Git human self-approval remains denied, D-20 human-window-admin-only action authority is unchanged, and existing unfenced review validation plus D-30 fence binding/`fenceScope` behavior remain unchanged.
+- **INV-SC-32:** D-31 `GIT_RESERVED_ARG_KEYS` (mirroring canonical `contracts.gitManagement.reservedArgKeys`: root/worktree/repo paths, gitDir, remote/url/credential/credentialHelper/sshKey/hooks/config/filter/fsmonitor/command/executable/env/shell/cwd, profile/approval/source/diff/stderr/stdout) appearing in Git business args are refused `UnknownField` with JSON pointer and no echoed value; only validated `profileId`, project-relative `path`/`worktreePaths` fields on documented tools, bounded refs, bounded commit message, and enum/business fields are accepted. Canonical `agentFence.reservedArgKeys` (`paths`/`scope`/etc.) remains fail-closed; Git stage/unstage tool business arg is `worktreePaths`, so no reserved-key exception exists and no new refusal, limit, tool, event, or provider-port/review-port name is introduced.
 
 ## 5. Integration rules
 
@@ -724,6 +988,7 @@ export interface ProjectFsPort {
 - Review comment boundary: the event/log copy is always redacted and bounded to `MAX_LOG_DETAIL_CHARS`; agent feedback is a separate bounded-intact copy (<= `MAX_REVIEW_COMMENT_CHARS`) and must not be sourced from a redacted log record.
 - Review stage transport events `emerald.review.stageRequest`/`emerald.review.stageReply` are metadata/bounded-candidate envelopes only: no source text (except bounded candidate graph payloads on the private bus), no secrets/tokens/capabilities, no raw host paths; malformed payloads or correlation mismatch are refused without staging or authority mutation.
 - D-30 fence enforcement ownership: shared contracts owns the closed types, validators, digests, intersection/narrowing evaluator, and pure path/range/section/signature/derived/test-run predicates only. `mcp-contract` resolves/freezes immutable `AgentFenceContext` from the trusted handle/operator snapshot/request envelope via `PrincipalResolver.resolveFence` (concrete implementation; no new provider port, D-05 unchanged), checks identity/tool/envelope before handler and refuses pre-handler with zero handler/provider/store calls; module handlers enforce read projections, edit/section/derived/test-run scopes, and log once; `gnosis-store` bridge authoritatively re-enforces operator blanket/per-principal policies on every route from authenticated claims (`sub`/`kind`/`module`), with request-scoped narrowing enforced at the gate/handlers and bound into staged review; `code-graph` owns stable line-node anchor reconciliation and declaration-signature/read-projection helpers. Operator policy is written only by human window-admin settings panel/IPC, never MCP/agent/module; human UI and D-20 review actions stay unfenced and cannot widen an agent fence. Fence policy bodies, excluded paths, source text, and capability material never enter logs, review bus payloads, or renders.
+- D-31 Git sync and review boundaries: `git-management` owns `GitPort` implementation, operator Git profile catalog consumption, `pane-emerald-git`, tools, export/import preview/apply, and read-only `emerald-git` service authorization; it never mutates Gnosis authority and stages homogeneous import review items over existing D-23 event bus only (no sibling calls, no review provider port). `editor-ui` remains sole review store owner and sole caller of `CodeStorePort.approveStagedBatch`/`approveNewSourceDocument`/`approveStagedDeletion`; deletion approval is human-window-admin review action only. Explicit human-origin staging allowance and human self-approval apply only to staged Git import as aligned to canonical `reviewPolicy.explicitHumanStaging`; agent/LLM/MCP self-approval remains denied. First-increment active agent fences default-deny all Git tools at `mcp-contract` gate before any Git/Store/CodeGraph call; human window UI remains unfenced; no Git-specific fence scope is defined in shared contracts. `GIT_RESERVED_ARG_KEYS` validation mirrors canonical `contracts.gitManagement.reservedArgKeys`; tool business args use `worktreePaths` so canonical `agentFence.reservedArgKeys` (`paths`) remains fail-closed. Git profile root refs stay opaque and logs/refusals/events/results/renders never expose raw host paths, credentials, stderr/argv/env, or source/diff/commit bodies (except bounded structured `diff` tool output).
 
 ## 6. Dependencies and consumers
 
@@ -735,13 +1000,14 @@ Consumes nothing but canonical JSON. Consumed by every other subdivision. No dep
 
 - **D-30 effective digest and review scope (coordinator reconciliation):** `AgentFenceContext.fenceDigest` is `sha256_hex(UTF8(canonicalJsonString({policyDigest, requestDigest: requestDigest ?? null})))` and partitions caches; `ReviewStageRequest`/`PendingReview` carry `fence?: AgentFenceReviewBinding` plus `fenceScope?: AgentFenceScopeSnapshot` (closed `{files,derived}` effective rules; both required iff active fence, absent for unfenced/human); reply carries no fence binding. Editor-ui validates binding/scope against a trusted current-policy provider for the acting-agent principal and revalidates approval; missing binding `MissingField`, malformed/forged/mismatched binding `InvalidArgument`, candidate outside scope `AgentFenceDenied`, policy narrowing/revocation/digest change `ConflictError`.
 - **D-30 projection and query rule (coordinator reconciliation):** `FencedProjectionView` is the shared closed projection shape (`projection:'fenced-graph-projection'`, nonAuthoritative, sourceSchema, file, mode, lines, fragments, tokens, declarations, fenceDigest/projectionHash) exported by shared-contracts and returned by optional `CodeStorePort.getFencedFileDocument`; code-graph's `FencedGraphProjection` aliases it. Baseline adds no scoped query predicate to `CodeStorePort.query`: subset-fenced semantic search refuses `AgentFenceDenied` before store/provider; whole-project readable fences may use existing query.
+- `GitPort` operations are implemented by `git-management` and declared in shared contracts only; `GitProfileCatalog` is consumed by `git-management` as an injected trusted operator-profile seam (not a canonical provider port). `CodeStorePort.approveStagedDeletion` is declared here and implemented by `gnosis-store`, called only by `editor-ui`; no review port or Git-profile port is added to canonical `providerPorts`.
 
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
 - **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
-- **Census:** 58 refusals, 51 limits, 21 global vectors, 13 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 22 catalog tools.
+- **Census:** 60 refusals, 65 limits, 24 global vectors, 15 E2E batteries, 22 fault points, 8 panes, 3 stage templates, 34 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
-- **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
+- **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`, `GitPort`→`git-management`.
 - **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.
 <!-- END GENERATED CANONICAL REFERENCE -->

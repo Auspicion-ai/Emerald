@@ -2,7 +2,7 @@
 
 - **Requester / ruling:** user/architect (2026-12-24, recorded as D-31).
 - **Owner:** Emerald cross-component feature; coordinator owns L1/canonical/tools integration; one independent per-component design subagent owns each affected L2/L3 directory.
-- **Status:** PLANNING PHASE — architecture and scope rulings recorded; canonical JSON, L2/L3 design wave, adversarial review, and implementation are not yet applied.
+- **Status:** DESIGN WAVE APPLIED (2026-12-24) — architecture/scope rulings recorded; canonical Git contracts and per-component L2/L3 design docs applied; independent adversarial review and implementation are pending; no production code changed.
 
 ## 1. Rulings and scope
 
@@ -68,8 +68,8 @@ No direct worktree file-write tool or raw child-process tool is exposed. Deletio
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
 - **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
-- **Census:** 58 refusals, 51 limits, 21 global vectors, 13 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 22 catalog tools.
+- **Census:** 60 refusals, 65 limits, 24 global vectors, 15 E2E batteries, 22 fault points, 8 panes, 3 stage templates, 34 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
-- **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
+- **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`, `GitPort`→`git-management`.
 - **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.
 <!-- END GENERATED CANONICAL REFERENCE -->

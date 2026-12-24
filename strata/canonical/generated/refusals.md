@@ -62,3 +62,5 @@ Source: `strata/canonical/refusals.json`.
 | `OperationUnsupported` | state | warn | feature is unavailable for the selected language, provider, or deployment |
 | `InternalError` | internal | error | unexpected internal failure; never exposes stack traces or raw paths to callers |
 | `AgentFenceDenied` | authority | warn | fenced agent requested a read, projection, write, section, test, derived resource, or request scope outside the effective agent fence |
+| `GitProfileNotFound` | state | info | Git profileId is absent, unknown, or not operator-approved |
+| `GitWorktreeDirty` | state | warn | Git checkout/branch switch/export refused because the approved worktree has conflicting dirty or untracked changes |

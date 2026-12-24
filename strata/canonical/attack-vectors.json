@@ -21,7 +21,10 @@
     {"id": "AV-18", "title": "UI direct-write bypass of the code graph", "owner": "editor-ui"},
     {"id": "AV-19", "title": "Agent work fence bypass, scope widening, or alternate-tool escape", "owner": "mcp-contract"},
     {"id": "AV-20", "title": "Fenced read projection, cache, review, or log leaks excluded source", "owner": "editor-ui"},
-    {"id": "AV-21", "title": "Line-node anchor tampering or stale anchor widens a fenced section", "owner": "code-graph"}
+    {"id": "AV-21", "title": "Line-node anchor tampering or stale anchor widens a fenced section", "owner": "code-graph"},
+    {"id": "AV-22", "title": "Git worktree path jail escape, .git/symlink tampering, or argv/option injection", "owner": "git-management"},
+    {"id": "AV-23", "title": "Git child-process execution or network/credential exfiltration via hooks, filters, config, or remotes", "owner": "git-management"},
+    {"id": "AV-24", "title": "Unreviewed, conflict-blind, widened, or silent-delete Git-to-Gnosis sync", "owner": "git-management"}
   ],
   "batteries": [
     {"id": "ATK-E2E-01", "title": "Auth, principal, and tool-group gates"},
@@ -36,6 +39,8 @@
     {"id": "ATK-E2E-10", "title": "UI and MCP handler parity"},
     {"id": "ATK-E2E-11", "title": "Foundation preflight and Gnosis auth handshake"},
     {"id": "ATK-E2E-12", "title": "Deterministic export byte oracle and canonical gate evidence"},
-    {"id": "ATK-E2E-13", "title": "Agent work fence confinement, anchor stability, alternate-tool denial, and review widening"}
+    {"id": "ATK-E2E-13", "title": "Agent work fence confinement, anchor stability, alternate-tool denial, and review widening"},
+    {"id": "ATK-E2E-14", "title": "Git worktree confinement, child-process hardening, and local-only operations"},
+    {"id": "ATK-E2E-15", "title": "Git two-way sync review, conflict, reviewed deletion, and fence isolation"}
   ]
 }

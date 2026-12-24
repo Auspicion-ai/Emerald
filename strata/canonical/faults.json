@@ -108,6 +108,30 @@
       "owner": "editor-ui",
       "surface": "review queue pending expiry",
       "use": "inject review expiry/stale transition"
+    },
+    {
+      "id": "git.process",
+      "owner": "git-management",
+      "surface": "GitPort child process",
+      "use": "inject timeout/nonzero/malformed output with zero mutation"
+    },
+    {
+      "id": "git.profile",
+      "owner": "git-management",
+      "surface": "operator Git profile resolution",
+      "use": "inject missing/unapproved/malformed Git profile"
+    },
+    {
+      "id": "git.conflict",
+      "owner": "git-management",
+      "surface": "Git preview/apply and sync staging",
+      "use": "inject worktree/Gnosis revision/hash drift between preview and apply"
+    },
+    {
+      "id": "git.fs",
+      "owner": "git-management",
+      "surface": "Git worktree path jail",
+      "use": "inject filesystem/symlink containment failure with zero mutation"
     }
   ]
 }

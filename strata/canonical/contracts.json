@@ -245,7 +245,8 @@
         "readDerivedDocuments",
         "approveNewSourceDocument",
         "approveStagedBatch",
-        "approvePendingFact"
+        "approvePendingFact",
+        "approveStagedDeletion"
       ]
     },
     {
@@ -306,6 +307,24 @@
       "provider": "code-graph",
       "operations": [
         "compileExport"
+      ]
+    },
+    {
+      "port": "GitPort",
+      "provider": "git-management",
+      "writeAccess": "local-approved-worktree-only; no network/remotes/credentials",
+      "operations": [
+        "status",
+        "diff",
+        "log",
+        "branches",
+        "stage",
+        "unstage",
+        "commit",
+        "checkout",
+        "listFiles",
+        "readFile",
+        "writeFile"
       ]
     }
   ],
@@ -485,6 +504,102 @@
       "uiAction": null,
       "minAiTier": null,
       "reviewGated": false
+    },
+    {
+      "name": "emerald.git.status",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-status",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.diff",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-diff",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.log",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-log",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.branches",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-branches",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.stage",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-stage",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.unstage",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-unstage",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.commit",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-commit",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.checkout",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-checkout",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.export_preview",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-export-preview",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.export_apply",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-export-apply",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.import_preview",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-import-preview",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.import_apply",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-import-apply",
+      "minAiTier": null,
+      "reviewGated": true
     }
   ],
   "events": [
@@ -500,7 +615,8 @@
     "emerald.review.revise",
     "emerald.review.comment",
     "emerald.review.stageRequest",
-    "emerald.review.stageReply"
+    "emerald.review.stageReply",
+    "emerald.git.changed"
   ],
   "serviceLifecycle": {
     "declaredBy": "each module that calls the gnosis service",
@@ -551,7 +667,8 @@
       "emerald.file.import",
       "emerald.refactor.apply",
       "emerald.attribution.propose",
-      "emerald.fact.compile"
+      "emerald.fact.compile",
+      "emerald.git.import_apply"
     ],
     "actions": [
       "approve",
@@ -622,7 +739,7 @@
         "chips": "emerald-review-filter-chips"
       }
     },
-    "designStatus": "component-design-applied",
+    "designStatus": "component-design-applied (D-31 git management; adversarial review pending)",
     "events": [
       "emerald.review.staged",
       "emerald.review.approved",
@@ -708,7 +825,14 @@
       "stageRequest": "emerald.review.stageRequest",
       "stageReply": "emerald.review.stageReply"
     },
-    "runtimeEnabledField": "enabled (optional operator snapshot boolean; absent = enabled)"
+    "runtimeEnabledField": "enabled (optional operator snapshot boolean; absent = enabled)",
+    "explicitHumanStaging": {
+      "tools": [
+        "emerald.git.import_apply"
+      ],
+      "allowSameHumanApproval": true,
+      "note": "Git sync import is always staged; a human window admin may approve their own staged Git import; agent/LLM/MCP self-approval remains denied"
+    }
   },
   "hostCapability": {
     "mode": "host-capability",
@@ -847,7 +971,8 @@
       "emerald-editor",
       "emerald-refactor",
       "emerald-intelligence",
-      "emerald-tests"
+      "emerald-tests",
+      "emerald-git"
     ],
     "moduleOperations": {
       "emerald-editor": [
@@ -867,7 +992,8 @@
         "approveStagedBatch",
         "approvePendingFact",
         "subscribeChanges",
-        "readFacts"
+        "readFacts",
+        "approveStagedDeletion"
       ],
       "emerald-refactor": [
         "getProject",
@@ -898,6 +1024,15 @@
         "writeDerivedDocument",
         "readDerivedDocuments",
         "subscribeChanges"
+      ],
+      "emerald-git": [
+        "getProject",
+        "listFiles",
+        "getFileDocument",
+        "getFencedFileDocument",
+        "getFileDocuments",
+        "readDocumentNode",
+        "subscribeChanges"
       ]
     },
     "routeRestrictions": {
@@ -905,7 +1040,8 @@
         "operations": [
           "approveNewSourceDocument",
           "approveStagedBatch",
-          "approvePendingFact"
+          "approvePendingFact",
+          "approveStagedDeletion"
         ],
         "modules": [
           "emerald-editor"
@@ -932,7 +1068,8 @@
       "approveStagedBatch",
       "approvePendingFact",
       "createFact",
-      "writeDerivedDocument"
+      "writeDerivedDocument",
+      "approveStagedDeletion"
     ],
     "readOnlyOperations": [
       "getProject",
@@ -1421,6 +1558,166 @@
       "module": "emerald-editor",
       "argsSchema": "{tool: string, argsJson: string, requestFenceJson?: string} closed business args; argsJson/requestFenceJson contain canonical JSON strings validated before invoking the target tool through ToolCatalogPort with the same trusted InvocationHandle and origin",
       "rule": "requestFenceJson may only narrow operator/per-principal fence; target tool cannot be emerald.agent.scoped (no recursion) or review actions (D-20 human-only); inner gate re-enforces group/role/AI tier/review/fence"
+    }
+  },
+  "gitManagement": {
+    "module": "emerald-git",
+    "subdivision": "git-management",
+    "authority": "operator-approved local export worktrees only; Gnosis is sole code authority; no Git mutation of Gnosis except staged reviewed sync",
+    "profiles": "operator-owned snapshot (proposed <userData>/emerald-git-profiles.json mode 0600; human window admin settings/IPC only); opaque profileId/worktreeRootRef/projectId, allowed path prefixes/extensions, readOnly, optional operator commit author; absolute roots never in args/logs/events/render",
+    "localFirst": "first increment forbids fetch/pull/push/clone/remote/submodule/network/credentials; missing/unsupported operation -> OperationUnsupported",
+    "childProcess": "fixed git executable + closed argv allowlist, shell:false, no caller options, sanitized env/config, hooks/filters/fsmonitor/attributes/credential helpers disabled or admission-refused, no-follow path jail under profile root, .git paths refused, per-profile lock, timeout and stdout/stderr caps, no raw stderr/argv/env/log leakage",
+    "sync": {
+      "export": "read Gnosis via CodeStorePort read-only + compile via CodeGraphPort; preview token; apply revalidates Gnosis revisions/graph hashes/export hashes + worktree expected hashes/absence; atomic worktree writes only; zero Gnosis writes",
+      "import": "read worktree via GitPort + Gnosis read-only; parse/validate via CodeGraphPort with committed previousGraph; preview token; apply revalidates and stages homogeneous review items over D-23 event bus to editor-ui; zero Gnosis mutation before approval",
+      "reviewItems": {
+        "modify": "one batch review item approved via extended approveStagedBatch",
+        "add": "one review item per file approved via approveNewSourceDocument",
+        "delete": "one review item per file approved via new gnosis-store committed-source deletion operation approveStagedDeletion invoked only by editor-ui"
+      },
+      "stagingPolicy": "emerald.git.import_apply is always staged for human approval; explicit human-origin staging allowance; human window admin may approve own staged Git import; agent/LLM/MCP self-approval denied",
+      "deletion": "reviewed committed-source deletion required; project-lock revalidates manifest base revision, document revision/graphHash, path binding; atomic manifest removal + document deletion + lost-reply reconciliation; no orphan-only delete reuse"
+    },
+    "fences": "first increment default-denies all emerald.git.* tools for active agent fences before any Git/Store/CodeGraph call; human window UI unfenced; Git-specific fence scope deferred",
+    "tools": [
+      "emerald.git.status",
+      "emerald.git.diff",
+      "emerald.git.log",
+      "emerald.git.branches",
+      "emerald.git.stage",
+      "emerald.git.unstage",
+      "emerald.git.commit",
+      "emerald.git.checkout",
+      "emerald.git.export_preview",
+      "emerald.git.export_apply",
+      "emerald.git.import_preview",
+      "emerald.git.import_apply"
+    ],
+    "pane": "pane-emerald-git",
+    "limits": [
+      "MAX_GIT_PROFILES",
+      "MAX_GIT_PROCESS_TIMEOUT_MS",
+      "MAX_GIT_OUTPUT_BYTES",
+      "MAX_GIT_STDERR_BYTES",
+      "MAX_GIT_DIFF_FILES",
+      "MAX_GIT_DIFF_LINES",
+      "MAX_GIT_LOG_ENTRIES",
+      "MAX_GIT_FILES",
+      "MAX_GIT_BRANCHES",
+      "MAX_GIT_PATHS_PER_OP",
+      "MAX_GIT_SYNC_FILES",
+      "MAX_GIT_PREVIEW_AGE_MS",
+      "MAX_ACTIVE_GIT_PREVIEWS",
+      "MAX_GIT_COMMIT_MESSAGE_CHARS"
+    ],
+    "events": [
+      "emerald.git.changed"
+    ],
+    "vectors": [
+      "AV-22",
+      "AV-23",
+      "AV-24"
+    ],
+    "batteries": [
+      "ATK-E2E-14",
+      "ATK-E2E-15"
+    ],
+    "reservedArgKeys": [
+      "remote",
+      "remotes",
+      "remoteUrl",
+      "remoteName",
+      "originUrl",
+      "url",
+      "fetch",
+      "pull",
+      "push",
+      "clone",
+      "submodule",
+      "submodules",
+      "network",
+      "ssh",
+      "sshKey",
+      "https",
+      "http",
+      "credential",
+      "credentials",
+      "credentialHelper",
+      "askpass",
+      "auth",
+      "password",
+      "passphrase",
+      "author",
+      "authorName",
+      "authorEmail",
+      "committer",
+      "committerName",
+      "committerEmail",
+      "worktreeRoot",
+      "worktreeRootRef",
+      "root",
+      "repoRoot",
+      "repo",
+      "repoPath",
+      "gitDir",
+      "gitDirRef",
+      "hostPath",
+      "absolutePath",
+      "realPath",
+      "symlink",
+      "argv",
+      "args",
+      "executable",
+      "gitPath",
+      "binary",
+      "command",
+      "cmd",
+      "shell",
+      "env",
+      "environment",
+      "cwd",
+      "workdir",
+      "workingDir",
+      "config",
+      "configOverrides",
+      "gitConfig",
+      "hooks",
+      "hooksPath",
+      "filter",
+      "filters",
+      "fsmonitor",
+      "attributes",
+      "exec",
+      "gpgsign",
+      "noVerify",
+      "verify",
+      "timeoutMs",
+      "profile",
+      "profiles",
+      "allowedPrefixes",
+      "allowedExtensions",
+      "exclusions",
+      "commitAuthor",
+      "approval",
+      "source",
+      "diff",
+      "stderr",
+      "stdout"
+    ],
+    "businessArgs": {
+      "note": "Closed per-tool business args use `worktreePaths` for stage/unstage path lists because canonical agentFence.reservedArgKeys reserves `paths`; `path` (singular) is a validated project-relative business field where documented. Internal GitPort request fields are not tool business args.",
+      "pathListArgument": "worktreePaths",
+      "allOtherReservedKeys": [
+        "profileId (validated opaque operator profile id; not a host path)",
+        "target (diff/checkout)",
+        "targetKind",
+        "commitRef",
+        "limit",
+        "message",
+        "createBranch",
+        "previewToken",
+        "path"
+      ]
     }
   }
 }

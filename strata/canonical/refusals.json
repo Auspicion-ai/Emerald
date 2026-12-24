@@ -348,6 +348,18 @@
       "class": "authority",
       "logLevel": "warn",
       "trigger": "fenced agent requested a read, projection, write, section, test, derived resource, or request scope outside the effective agent fence"
+    },
+    {
+      "name": "GitProfileNotFound",
+      "class": "state",
+      "logLevel": "info",
+      "trigger": "Git profileId is absent, unknown, or not operator-approved"
+    },
+    {
+      "name": "GitWorktreeDirty",
+      "class": "state",
+      "logLevel": "warn",
+      "trigger": "Git checkout/branch switch/export refused because the approved worktree has conflicting dirty or untracked changes"
     }
   ]
 }

@@ -306,6 +306,90 @@
       "value": 65536,
       "unit": "bytes",
       "appliesTo": "one request-scoped agent fence envelope"
+    },
+    {
+      "key": "MAX_GIT_PROFILES",
+      "value": 32,
+      "unit": "profiles",
+      "appliesTo": "one operator Git profile catalog"
+    },
+    {
+      "key": "MAX_GIT_PROCESS_TIMEOUT_MS",
+      "value": 10000,
+      "unit": "milliseconds",
+      "appliesTo": "one git child-process command"
+    },
+    {
+      "key": "MAX_GIT_OUTPUT_BYTES",
+      "value": 1048576,
+      "unit": "bytes",
+      "appliesTo": "one git command stdout capture"
+    },
+    {
+      "key": "MAX_GIT_STDERR_BYTES",
+      "value": 65536,
+      "unit": "bytes",
+      "appliesTo": "one git command stderr capture"
+    },
+    {
+      "key": "MAX_GIT_DIFF_FILES",
+      "value": 100,
+      "unit": "files",
+      "appliesTo": "one git diff result"
+    },
+    {
+      "key": "MAX_GIT_DIFF_LINES",
+      "value": 2000,
+      "unit": "lines",
+      "appliesTo": "one git diff result"
+    },
+    {
+      "key": "MAX_GIT_LOG_ENTRIES",
+      "value": 100,
+      "unit": "entries",
+      "appliesTo": "one git log result"
+    },
+    {
+      "key": "MAX_GIT_FILES",
+      "value": 5000,
+      "unit": "files",
+      "appliesTo": "one Git worktree list/sync"
+    },
+    {
+      "key": "MAX_GIT_BRANCHES",
+      "value": 500,
+      "unit": "branches",
+      "appliesTo": "one local Git branch list"
+    },
+    {
+      "key": "MAX_GIT_PATHS_PER_OP",
+      "value": 200,
+      "unit": "paths",
+      "appliesTo": "stage/unstage/checkout path list"
+    },
+    {
+      "key": "MAX_GIT_SYNC_FILES",
+      "value": 100,
+      "unit": "files",
+      "appliesTo": "one Git sync review item set"
+    },
+    {
+      "key": "MAX_GIT_PREVIEW_AGE_MS",
+      "value": 300000,
+      "unit": "milliseconds",
+      "appliesTo": "Git export/import preview token lifetime"
+    },
+    {
+      "key": "MAX_ACTIVE_GIT_PREVIEWS",
+      "value": 32,
+      "unit": "previews",
+      "appliesTo": "in-memory Git preview store per activation"
+    },
+    {
+      "key": "MAX_GIT_COMMIT_MESSAGE_CHARS",
+      "value": 4000,
+      "unit": "characters",
+      "appliesTo": "Git commit message"
     }
   ]
 }

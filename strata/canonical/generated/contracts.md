@@ -8,7 +8,7 @@ Source: `strata/canonical/contracts.json`. Regenerate with `node strata/tools/do
 - Graph node types: File, Block, Line, Declaration, Invocation (Gnosis ontology types: Block, Line, Declaration, Invocation)
 - Graph relation types: declares, references, calls, constructs, assigns, reads, writes, extends, implements, imports, exports, member-of, overrides, tests, covers, attributed-to, attributed-from
 - AI permission tiers (ascending): none < non-generative < non-code < full
-- Provider ports: `CodeStorePort` → `gnosis-store`, `CodeGraphPort` → `code-graph`, `ProjectFsPort` → `code-graph`, `EmbeddingPort` → `ai-tooling`, `AttributionPort` → `ai-tooling`, `TestRunnerPort` → `test-instrumentation`, `ToolCatalogPort` → `mcp-contract`, `CodeExportPort` → `code-graph`
+- Provider ports: `CodeStorePort` → `gnosis-store`, `CodeGraphPort` → `code-graph`, `ProjectFsPort` → `code-graph`, `EmbeddingPort` → `ai-tooling`, `AttributionPort` → `ai-tooling`, `TestRunnerPort` → `test-instrumentation`, `ToolCatalogPort` → `mcp-contract`, `CodeExportPort` → `code-graph`, `GitPort` → `git-management`
 
 ## Tool catalog
 
@@ -36,6 +36,18 @@ Source: `strata/canonical/contracts.json`. Regenerate with `node strata/tools/do
 | `emerald.review.reject` | emerald-review | yes | `review-reject` | — |
 | `emerald.review.bulk` | emerald-review | yes | `review-bulk` | — |
 | `emerald.agent.scoped` | emerald-edit | yes | — | — |
+| `emerald.git.status` | emerald-git | no | `git-status` | — |
+| `emerald.git.diff` | emerald-git | no | `git-diff` | — |
+| `emerald.git.log` | emerald-git | no | `git-log` | — |
+| `emerald.git.branches` | emerald-git | no | `git-branches` | — |
+| `emerald.git.stage` | emerald-git | yes | `git-stage` | — |
+| `emerald.git.unstage` | emerald-git | yes | `git-unstage` | — |
+| `emerald.git.commit` | emerald-git | yes | `git-commit` | — |
+| `emerald.git.checkout` | emerald-git | yes | `git-checkout` | — |
+| `emerald.git.export_preview` | emerald-git | no | `git-export-preview` | — |
+| `emerald.git.export_apply` | emerald-git | yes | `git-export-apply` | — |
+| `emerald.git.import_preview` | emerald-git | no | `git-import-preview` | — |
+| `emerald.git.import_apply` | emerald-git | yes | `git-import-apply` | — |
 
 ## Gnosis write routes relied on
 
@@ -78,10 +90,11 @@ Source: `strata/canonical/contracts.json`. Regenerate with `node strata/tools/do
 - `emerald.review.comment`
 - `emerald.review.stageRequest`
 - `emerald.review.stageReply`
+- `emerald.git.changed`
 
 ## Review Required policy
 
-- Setting: `reviewRequired` (component-design-applied); origins llm, mcp
+- Setting: `reviewRequired` (component-design-applied (D-31 git management; adversarial review pending)); origins llm, mcp
 - Queue pane: `pane-emerald-review`; filters: agent, tool, subdirectory, origin, targetDocument, status, timeRange, metadataSearch; bulk: approve-all, reject-all, revise-all
 - Review tools (human window admin / Emerald Operator authority only): emerald.review.approve, emerald.review.revise, emerald.review.reject, emerald.review.bulk; MCP exposed: false
 - Comment max: `MAX_REVIEW_COMMENT_CHARS`; pending limits: MAX_PENDING_REVIEWS, MAX_PENDING_REVIEW_AGE_MS, MAX_REVIEW_COMMENT_CHARS

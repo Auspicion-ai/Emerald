@@ -22,3 +22,7 @@ Source: `strata/canonical/faults.json`.
 | `mcp.toolCall` | `mcp-contract` | ToolCatalogPort.invoke | inject malformed or unauthorized tool calls |
 | `store.write` | `gnosis-store` | CodeStorePort commit | inject persistence unavailable before/after commit |
 | `review.expire` | `editor-ui` | review queue pending expiry | inject review expiry/stale transition |
+| `git.process` | `git-management` | GitPort child process | inject timeout/nonzero/malformed output with zero mutation |
+| `git.profile` | `git-management` | operator Git profile resolution | inject missing/unapproved/malformed Git profile |
+| `git.conflict` | `git-management` | Git preview/apply and sync staging | inject worktree/Gnosis revision/hash drift between preview and apply |
+| `git.fs` | `git-management` | Git worktree path jail | inject filesystem/symlink containment failure with zero mutation |

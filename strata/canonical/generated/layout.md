@@ -13,6 +13,7 @@ Source: `strata/canonical/layout.json`.
 | `pane-emerald-tests` | bottom | Tests | `emerald-test-metrics` |
 | `pane-emerald-problems` | bottom | Problems | `emerald-problem-list` |
 | `pane-emerald-review` | right | Review | `emerald-review-list` |
+| `pane-emerald-git` | right | Git | `emerald-git-panel` |
 
 ## Stage templates
 
@@ -80,3 +81,32 @@ Source: `strata/canonical/layout.json`.
 - `emerald-review-filter-chip-target`
 - `emerald-review-filter-chip-status`
 - `emerald-review-filter-chip-time`
+- `emerald-git-panel`
+- `emerald-git-header`
+- `emerald-git-profile`
+- `emerald-git-branch`
+- `emerald-git-head`
+- `emerald-git-dirty-badge`
+- `emerald-git-status-line`
+- `emerald-git-branch-list`
+- `emerald-git-branch-row-<branch>`
+- `emerald-git-change-list`
+- `emerald-git-change-row-<path>`
+- `emerald-git-staged-row-<path>`
+- `emerald-git-untracked-row-<path>`
+- `emerald-git-diff-view`
+- `emerald-git-diff-line-<line>`
+- `emerald-git-commit-message`
+- `emerald-git-commit-button`
+- `emerald-git-refresh`
+- `emerald-git-export-preview-button`
+- `emerald-git-export-plan`
+- `emerald-git-export-apply-button`
+- `emerald-git-import-preview-button`
+- `emerald-git-import-plan`
+- `emerald-git-import-conflicts`
+- `emerald-git-import-conflict-<path>`
+- `emerald-git-import-apply-button`
+- `emerald-git-review-stage-status`
+- `emerald-git-empty`
+- `emerald-git-error`

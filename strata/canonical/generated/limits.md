@@ -55,3 +55,17 @@ Source: `strata/canonical/limits.json`.
 | `MAX_FENCE_RULES` | 64 | rules | file/derived scope rules per fence policy |
 | `MAX_FENCE_RANGES` | 128 | ranges/anchors | line ranges, line-node anchor pairs, and declaration selectors per fence rule |
 | `MAX_FENCE_REQUEST_BYTES` | 65536 | bytes | one request-scoped agent fence envelope |
+| `MAX_GIT_PROFILES` | 32 | profiles | one operator Git profile catalog |
+| `MAX_GIT_PROCESS_TIMEOUT_MS` | 10000 | milliseconds | one git child-process command |
+| `MAX_GIT_OUTPUT_BYTES` | 1048576 | bytes | one git command stdout capture |
+| `MAX_GIT_STDERR_BYTES` | 65536 | bytes | one git command stderr capture |
+| `MAX_GIT_DIFF_FILES` | 100 | files | one git diff result |
+| `MAX_GIT_DIFF_LINES` | 2000 | lines | one git diff result |
+| `MAX_GIT_LOG_ENTRIES` | 100 | entries | one git log result |
+| `MAX_GIT_FILES` | 5000 | files | one Git worktree list/sync |
+| `MAX_GIT_BRANCHES` | 500 | branches | one local Git branch list |
+| `MAX_GIT_PATHS_PER_OP` | 200 | paths | stage/unstage/checkout path list |
+| `MAX_GIT_SYNC_FILES` | 100 | files | one Git sync review item set |
+| `MAX_GIT_PREVIEW_AGE_MS` | 300000 | milliseconds | Git export/import preview token lifetime |
+| `MAX_ACTIVE_GIT_PREVIEWS` | 32 | previews | in-memory Git preview store per activation |
+| `MAX_GIT_COMMIT_MESSAGE_CHARS` | 4000 | characters | Git commit message |

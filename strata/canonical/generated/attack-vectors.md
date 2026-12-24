@@ -25,6 +25,9 @@ Source: `strata/canonical/attack-vectors.json`.
 | `AV-19` | Agent work fence bypass, scope widening, or alternate-tool escape | `mcp-contract` |
 | `AV-20` | Fenced read projection, cache, review, or log leaks excluded source | `editor-ui` |
 | `AV-21` | Line-node anchor tampering or stale anchor widens a fenced section | `code-graph` |
+| `AV-22` | Git worktree path jail escape, .git/symlink tampering, or argv/option injection | `git-management` |
+| `AV-23` | Git child-process execution or network/credential exfiltration via hooks, filters, config, or remotes | `git-management` |
+| `AV-24` | Unreviewed, conflict-blind, widened, or silent-delete Git-to-Gnosis sync | `git-management` |
 
 | Battery | Title |
 | --- | --- |
@@ -41,3 +44,5 @@ Source: `strata/canonical/attack-vectors.json`.
 | `ATK-E2E-11` | Foundation preflight and Gnosis auth handshake |
 | `ATK-E2E-12` | Deterministic export byte oracle and canonical gate evidence |
 | `ATK-E2E-13` | Agent work fence confinement, anchor stability, alternate-tool denial, and review widening |
+| `ATK-E2E-14` | Git worktree confinement, child-process hardening, and local-only operations |
+| `ATK-E2E-15` | Git two-way sync review, conflict, reviewed deletion, and fence isolation |

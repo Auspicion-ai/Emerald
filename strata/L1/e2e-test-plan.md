@@ -48,10 +48,12 @@ Each scenario is an end-to-end session with preconditions, steps, oracle asserti
 | **E2E-23** | Security/log redaction sweep | fake markers for bearer/cookie/password/token/capability/host path/source/stack in failures/comments/events/provider output | sink/rendered HTML/export/receipts/parity contain no raw marker/secrets; comments redacted in logs but bounded intact feedback to acting agent; no stack to client | AV-02, AV-09 | PWS-12 |
 | **E2E-24** | Agent fence read/write confinement | operator blanket + per-principal fence; agent reads signature-only and writes only section between stable line-node anchors while inserting lines; agent attempts read outside signature, write outside/anchor tamper, export/graph/search/refactor/test alternate-tool access; request envelope narrows, cannot widen; args fence keys refused | allowed projection/write succeeds with anchors preserved; every out-of-fence path returns canonical `AgentFenceDenied`/policy refusal with zero mutation/provider/handler call and redacted log; human UI unaffected; unfenced control unchanged | AV-01, AV-09, AV-10, AV-19, AV-20, AV-21 | PWS-16 |
 | **E2E-25** | Agent fence review/multi-agent isolation | stage fenced agent change under Review Required; narrow/revoke fence before approval; two agents with disjoint fences plus unfenced human reviewer; bulk review attempt | staged candidate locked to fence digest; approval within fence commits; narrowing/revocation -> `ConflictError` stale zero mutation; human cannot widen; agents isolated; no cross-agent cache/projection leak | AV-01, AV-05, AV-08, AV-09, AV-19, AV-20 | PWS-16 |
+| **E2E-26** | Git worktree confinement and local-only child-process hardening | Operator-approved Git profile; run status/diff/log/branches/stage/unstage/commit/checkout; attempt traversal/`.git`/symlink/option injection; repo with hostile hooks/filters/attributes/remotes/submodule/credential config; attempt remote verbs; invoke Git tools under an active agent fence | only approved worktree paths operate; unsafe repo/remote/credential/path/argv refused with canonical refusal, zero child/network/state mutation and redacted log; local Git operations work bounded; active fence default-denies every Git tool before handler/provider calls; no host path/root/stderr/argv/env/credential/source/diff/commit body leak | AV-22, AV-23, AV-09, AV-10, AV-19 | PWS-17 |
+| **E2E-27** | Git two-way sync preview/apply, reviewed add/modify/delete, conflict and fence isolation | Export Gnosis compiled files to approved worktree; mutate worktree add/modify/delete; preview/apply import; approve modify batch/add/delete items under human review; inject stale base/worktree drift/conflict; narrow fence/fenced stage attempt; verify reject/revise zero deletion | export writes deterministic compiled bytes only and zero Gnosis mutation; import apply always stages homogeneous review items via D-23 with zero authority mutation before approval; human window admin may approve own staged human-origin Git import; add/modify/delete approval commits/reconciles atomically per item; stale/conflict `ConflictError` zero overwrite; fenced agent Git stage refused; no host path/secret leak | AV-24, AV-05, AV-08, AV-09, AV-19 | PWS-17 |
 
 ## 3. Attack batteries
 
-`ATK-E2E-01`…`ATK-E2E-13` are canonical in `strata/canonical/attack-vectors.json` and mapped in `strata/L1/attack-surface-analysis.md`. Each battery is a live/process scenario set; a row passes only when expected refusal, zero-mutation assertion, and redacted log assertion all hold. Playwright session anchors are in `playwright-session-tests.md`.
+`ATK-E2E-01`…`ATK-E2E-15` are canonical in `strata/canonical/attack-vectors.json` and mapped in `strata/L1/attack-surface-analysis.md`. Each battery is a live/process scenario set; a row passes only when expected refusal, zero-mutation assertion, and redacted log assertion all hold. Playwright session anchors are in `playwright-session-tests.md`.
 
 ## 4. Parity classes
 
@@ -72,6 +74,7 @@ Each scenario is an end-to-end session with preconditions, steps, oracle asserti
 - Coverage record determinism: fixed fake trace yields identical counts/times; real debug run records settings/runner version.
 - Live UI/Playwright leg requires usable display; without one the leg is parked explicitly, never reported green.
 - PWS-16/E2E-24/E2E-25 live fence execution requires FR-FOUNDATION-03 live battery seam; if unavailable it is explicitly parked/partial with reason `foundation-battery-seam-unavailable`, never app-green.
+- PWS-17/E2E-26/E2E-27 live Git pane and real-git integration legs: live Electron pane requires FR-FOUNDATION-03 live seam and the optional real-git leg records a narrow park `git-unavailable` when host git is absent; fake GitPort fixtures never substitute for a live pass.
 
 ## 6. Fixtures
 
@@ -81,8 +84,8 @@ Fixed fixtures under `tests/fixtures/emerald/` (planned): minimal project with t
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
 - **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
-- **Census:** 58 refusals, 51 limits, 21 global vectors, 13 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 22 catalog tools.
+- **Census:** 60 refusals, 65 limits, 24 global vectors, 15 E2E batteries, 22 fault points, 8 panes, 3 stage templates, 34 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
-- **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
+- **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`, `GitPort`→`git-management`.
 - **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.
 <!-- END GENERATED CANONICAL REFERENCE -->

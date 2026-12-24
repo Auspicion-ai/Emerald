@@ -192,7 +192,7 @@ for (const f of L1_FILES) if (!existsSync(join(STRATA, 'L1', f))) err(`L1 missin
 const subdivisions = [
   ['shared-contracts', 'SC'], ['gnosis-store', 'GS'], ['code-graph', 'CG'], ['editor-ui', 'EU'],
   ['refactor-cascade', 'RC'], ['ai-tooling', 'AI'], ['test-instrumentation', 'TI'],
-  ['mcp-contract', 'MC'], ['oracle-harness', 'OH'],
+  ['mcp-contract', 'MC'], ['oracle-harness', 'OH'], ['git-management', 'GM'],
 ]
 const blockBegin = '<!-- BEGIN GENERATED CANONICAL REFERENCE -->'
 const blockEnd = '<!-- END GENERATED CANONICAL REFERENCE -->'

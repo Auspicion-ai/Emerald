@@ -47,6 +47,12 @@
       "zone": "right",
       "title": "Review",
       "bodyId": "emerald-review-list"
+    },
+    {
+      "id": "pane-emerald-git",
+      "zone": "right",
+      "title": "Git",
+      "bodyId": "emerald-git-panel"
     }
   ],
   "stageTemplates": [
@@ -125,7 +131,36 @@
     "emerald-review-filter-chip-origin",
     "emerald-review-filter-chip-target",
     "emerald-review-filter-chip-status",
-    "emerald-review-filter-chip-time"
+    "emerald-review-filter-chip-time",
+    "emerald-git-panel",
+    "emerald-git-header",
+    "emerald-git-profile",
+    "emerald-git-branch",
+    "emerald-git-head",
+    "emerald-git-dirty-badge",
+    "emerald-git-status-line",
+    "emerald-git-branch-list",
+    "emerald-git-branch-row-<branch>",
+    "emerald-git-change-list",
+    "emerald-git-change-row-<path>",
+    "emerald-git-staged-row-<path>",
+    "emerald-git-untracked-row-<path>",
+    "emerald-git-diff-view",
+    "emerald-git-diff-line-<line>",
+    "emerald-git-commit-message",
+    "emerald-git-commit-button",
+    "emerald-git-refresh",
+    "emerald-git-export-preview-button",
+    "emerald-git-export-plan",
+    "emerald-git-export-apply-button",
+    "emerald-git-import-preview-button",
+    "emerald-git-import-plan",
+    "emerald-git-import-conflicts",
+    "emerald-git-import-conflict-<path>",
+    "emerald-git-import-apply-button",
+    "emerald-git-review-stage-status",
+    "emerald-git-empty",
+    "emerald-git-error"
   ],
   "uiActions": [
     {
@@ -203,6 +238,54 @@
     {
       "action": "review-bulk",
       "tool": "emerald.review.bulk"
+    },
+    {
+      "action": "git-status",
+      "tool": "emerald.git.status"
+    },
+    {
+      "action": "git-diff",
+      "tool": "emerald.git.diff"
+    },
+    {
+      "action": "git-log",
+      "tool": "emerald.git.log"
+    },
+    {
+      "action": "git-branches",
+      "tool": "emerald.git.branches"
+    },
+    {
+      "action": "git-stage",
+      "tool": "emerald.git.stage"
+    },
+    {
+      "action": "git-unstage",
+      "tool": "emerald.git.unstage"
+    },
+    {
+      "action": "git-commit",
+      "tool": "emerald.git.commit"
+    },
+    {
+      "action": "git-checkout",
+      "tool": "emerald.git.checkout"
+    },
+    {
+      "action": "git-export-preview",
+      "tool": "emerald.git.export_preview"
+    },
+    {
+      "action": "git-export-apply",
+      "tool": "emerald.git.export_apply"
+    },
+    {
+      "action": "git-import-preview",
+      "tool": "emerald.git.import_preview"
+    },
+    {
+      "action": "git-import-apply",
+      "tool": "emerald.git.import_apply"
     }
   ],
   "forbiddenDomAuthorities": [
