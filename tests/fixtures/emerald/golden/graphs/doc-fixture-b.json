@@ -1,0 +1,79 @@
+{
+  "schema": "emerald-code-graph/1",
+  "documentType": "source-file",
+  "file": {
+    "path": "b.js",
+    "language": "javascript",
+    "contentHash": "c0e2fb2776b08b94996d043b7cd19fae0dd5d4d2b987a185000dfd423d8c4fdf",
+    "finalNewline": true,
+    "lineCount": 1,
+    "originalEol": "lf",
+    "adapterVersion": "1.0.0"
+  },
+  "root": {
+    "id": "f:root",
+    "value": {
+      "kind": "file",
+      "schema": "emerald-code-graph/1",
+      "path": "b.js",
+      "language": "javascript",
+      "finalNewline": true,
+      "lineCount": 1,
+      "contentHash": "c0e2fb2776b08b94996d043b7cd19fae0dd5d4d2b987a185000dfd423d8c4fdf",
+      "blockCount": 0,
+      "nextLocalId": 3,
+      "originalEol": "lf",
+      "adapterVersion": "1.0.0"
+    }
+  },
+  "blocks": [],
+  "lines": [
+    {
+      "id": "l:1",
+      "line": 1,
+      "text": "export const beta = 2;",
+      "parentBlockId": null
+    }
+  ],
+  "declarations": [
+    {
+      "id": "d:2",
+      "parentLine": "l:1",
+      "declarationKind": "const",
+      "name": "beta",
+      "symbolId": "sym:2",
+      "scopeBlockId": "f:root",
+      "line": 1,
+      "column": 14,
+      "endColumn": 18,
+      "exported": true
+    }
+  ],
+  "invocations": [],
+  "relations": [
+    {
+      "from": {
+        "documentId": null,
+        "nodeId": "f:root"
+      },
+      "to": {
+        "documentId": null,
+        "nodeId": "d:2"
+      },
+      "relationType": "declares",
+      "resolution": "local"
+    },
+    {
+      "from": {
+        "documentId": null,
+        "nodeId": "d:2"
+      },
+      "to": {
+        "documentId": null,
+        "nodeId": "f:root"
+      },
+      "relationType": "exports",
+      "resolution": "local"
+    }
+  ]
+}

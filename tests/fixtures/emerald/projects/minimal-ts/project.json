@@ -1,0 +1,32 @@
+{
+  "schema": "emerald-fixtures/1",
+  "fixture": "minimal-ts",
+  "projectId": "prj-fixture",
+  "wikiId": "wiki-prj-fixture",
+  "files": [
+    {
+      "path": "a.ts",
+      "documentId": "doc-fixture-a",
+      "language": "typescript",
+      "graphFile": "doc-fixture-a.json",
+      "exportFile": "doc-fixture-a.json",
+      "gnosisFile": "doc-fixture-a.json"
+    },
+    {
+      "path": "b.js",
+      "documentId": "doc-fixture-b",
+      "language": "javascript",
+      "graphFile": "doc-fixture-b.json",
+      "exportFile": "doc-fixture-b.json",
+      "gnosisFile": "doc-fixture-b.json"
+    },
+    {
+      "path": "a.test.ts",
+      "documentId": "doc-fixture-test",
+      "language": "typescript",
+      "graphFile": "doc-fixture-test.json",
+      "exportFile": "doc-fixture-test.json",
+      "gnosisFile": "doc-fixture-test.json"
+    }
+  ]
+}

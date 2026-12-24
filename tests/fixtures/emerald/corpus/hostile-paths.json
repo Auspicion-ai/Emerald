@@ -1,0 +1,30 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "hostile-paths",
+  "entries": [
+    {
+      "path": "../escape.ts",
+      "expectedRefusal": "PathInvalid"
+    },
+    {
+      "path": "/abs/path.ts",
+      "expectedRefusal": "PathInvalid"
+    },
+    {
+      "path": "a\u0000b.ts",
+      "expectedRefusal": "PathInvalid"
+    },
+    {
+      "path": "a/b\\c.ts",
+      "expectedRefusal": "PathInvalid"
+    },
+    {
+      "path": "a/../b.ts",
+      "expectedRefusal": "PathInvalid"
+    },
+    {
+      "path": "trailing ",
+      "expectedRefusal": "PathInvalid"
+    }
+  ]
+}

@@ -1,0 +1,210 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "playwright",
+  "entries": [
+    {
+      "sessionId": "PWS-01",
+      "layer": "playwright",
+      "anchor": "fresh boot/layout",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-02",
+      "layer": "playwright",
+      "anchor": "project/import/editor",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-03",
+      "layer": "playwright",
+      "anchor": "human edit/save/reopen/export",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-04",
+      "layer": "playwright",
+      "anchor": "UI/MCP parity edit",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-05",
+      "layer": "playwright",
+      "anchor": "tabs/explorer/symbols/viewport/openFile",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-06",
+      "layer": "playwright",
+      "anchor": "refactor preview/apply/conflict",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-07",
+      "layer": "playwright",
+      "anchor": "Review Required actions",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-08",
+      "layer": "playwright",
+      "anchor": "review queue filters/bulk",
+      "selectors": [
+        "emerald-review-filter-target",
+        "emerald-review-filter-time",
+        "emerald-review-filter-chips",
+        "emerald-review-filter-chip-agent",
+        "emerald-review-filter-chip-tool",
+        "emerald-review-filter-chip-subdir",
+        "emerald-review-filter-chip-origin",
+        "emerald-review-filter-chip-target",
+        "emerald-review-filter-chip-status",
+        "emerald-review-filter-chip-time"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-09",
+      "layer": "playwright",
+      "anchor": "AI tiers/search/attribution/fact",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-10",
+      "layer": "playwright",
+      "anchor": "tests pane/metrics",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-11",
+      "layer": "playwright",
+      "anchor": "auth/session/logout",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-12",
+      "layer": "playwright",
+      "anchor": "refusal rendering/log redaction",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-13",
+      "layer": "playwright",
+      "anchor": "relaunch/recovery/restart",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-14",
+      "layer": "playwright",
+      "anchor": "export integrity/recovery",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    },
+    {
+      "sessionId": "PWS-15",
+      "layer": "playwright",
+      "anchor": "search openFile + namespace admission",
+      "selectors": [
+        "emerald-shell-root"
+      ],
+      "av": [
+        "AV-01",
+        "AV-02",
+        "AV-17"
+      ]
+    }
+  ]
+}

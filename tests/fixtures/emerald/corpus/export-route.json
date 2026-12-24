@@ -1,0 +1,28 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "export-route",
+  "entries": [
+    {
+      "descriptor": "repeat-identical",
+      "expected": "equal"
+    },
+    {
+      "descriptor": "missing-bearer",
+      "status": 401,
+      "expectedRefusal": "Unauthenticated"
+    },
+    {
+      "descriptor": "unsupported-schema",
+      "schema": "emerald-code-graph/2",
+      "expectedRefusal": "SchemaMismatch"
+    },
+    {
+      "descriptor": "invalid-graph",
+      "expectedRefusal": "ValidationError"
+    },
+    {
+      "descriptor": "stale-base-revision",
+      "expectedRefusal": "ConflictError"
+    }
+  ]
+}

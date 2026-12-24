@@ -1,0 +1,36 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "oversized",
+  "entries": [
+    {
+      "descriptor": "source-bytes+1",
+      "limit": "MAX_SOURCE_FILE_BYTES",
+      "expectedRefusal": "OversizeInput"
+    },
+    {
+      "descriptor": "source-lines+1",
+      "limit": "MAX_SOURCE_FILE_LINES",
+      "expectedRefusal": "OversizeInput"
+    },
+    {
+      "descriptor": "line-chars+1",
+      "limit": "MAX_LINE_LENGTH_CHARS",
+      "expectedRefusal": "OversizeInput"
+    },
+    {
+      "descriptor": "block-depth+1",
+      "limit": "MAX_BLOCK_DEPTH",
+      "expectedRefusal": "OversizeInput"
+    },
+    {
+      "descriptor": "graph-payload+1",
+      "limit": "MAX_GRAPH_PAYLOAD_BYTES",
+      "expectedRefusal": "OversizeInput"
+    },
+    {
+      "descriptor": "tool-args+1",
+      "limit": "MAX_TOOL_ARG_BYTES",
+      "expectedRefusal": "OversizeInput"
+    }
+  ]
+}

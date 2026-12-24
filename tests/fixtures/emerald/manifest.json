@@ -1,0 +1,142 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "description": "Emerald deterministic oracle fixtures; fake markers only, no real secrets",
+  "files": [
+    {
+      "path": "ai-tiers.json",
+      "sha256": "4fa6c7078c9d4903e752e4eb340163d40002eafc603b84c713d0b23dee96a7e6"
+    },
+    {
+      "path": "auth-matrix.json",
+      "sha256": "1e5ff531d81263470a5c173c24e512434769806ded5f081e022d073f9a72169e"
+    },
+    {
+      "path": "corpus/bridge-auth.json",
+      "sha256": "ab8caa0783cc1a51e7dea87dc69092ef4ce64e2fd4ef392a1e6acdb6e1688249"
+    },
+    {
+      "path": "corpus/clock-id.json",
+      "sha256": "41a9ba914f0248bc833fd856eac59c4fda4e61cbbdc8fa403f9953663f05a526"
+    },
+    {
+      "path": "corpus/context-smuggling.json",
+      "sha256": "ac067dc3bd504c6e16cc52b7e42dda85b26d06990f7d8fe06c163da393e474d4"
+    },
+    {
+      "path": "corpus/export-route.json",
+      "sha256": "2f9a186f1ab417f772e890d6b7d5293fb24255bd196fb867c87df1791c92402c"
+    },
+    {
+      "path": "corpus/hostile-paths.json",
+      "sha256": "eacddb5250eaeb5595a373bac8ec2fb13931c57e1da6c5e5e96af4fe0cc6ee21"
+    },
+    {
+      "path": "corpus/language-adapters.json",
+      "sha256": "31546c804824c31fe21b363238bbaced385b76231d7796fd7a9312917fdc384e"
+    },
+    {
+      "path": "corpus/malformed-graphs.json",
+      "sha256": "1622a6e21ac0f13fb69649539a502fcc8a6b0c0810225ba5d6c85e1f2974dd12"
+    },
+    {
+      "path": "corpus/ontology.json",
+      "sha256": "f2678c1aab8d33d97e20f2166de7848cdc1c68e7847bac9377e5375cd6240790"
+    },
+    {
+      "path": "corpus/oversized.json",
+      "sha256": "9805dd0e3791728bee5571bc17082b4b132154eb7fb663693e4a893d3c65b236"
+    },
+    {
+      "path": "corpus/playwright.json",
+      "sha256": "6581e78c62d039707f784843fe77f3f17c6ca14276b2bc293ccf8f10fa4be6e0"
+    },
+    {
+      "path": "corpus/prompt-injection.json",
+      "sha256": "b0440626715f4ab701d2ae61641003c6d8f3dc2a3311613c7c34f12f5d8be90c"
+    },
+    {
+      "path": "corpus/redaction-markers.json",
+      "sha256": "49f441f842c0e6deca64c2caeb1b100511188e47b98c385e27ff96555cd925ce"
+    },
+    {
+      "path": "corpus/review-required.json",
+      "sha256": "e500fb895bc6b87b2e079b4e3933355b09ab5274a34a845c13cde5b7067106ff"
+    },
+    {
+      "path": "corpus/stale-revision.json",
+      "sha256": "3526c8aeace37c5a81ec7a4d586d1da7ded28275698adec3ca46daf279a7eea4"
+    },
+    {
+      "path": "corpus/store-fakes.json",
+      "sha256": "140de7c759c4bb544ba0593954b4ffd8318e0ef11e30428a6ce7cef855cd5478"
+    },
+    {
+      "path": "corpus/test-runs.json",
+      "sha256": "af97188296769f4bae011a4f49b85da815d8d6aead9d0fad447f4b34793387e9"
+    },
+    {
+      "path": "corpus/trace-tamper.json",
+      "sha256": "ac32042c55192b7e1b5ad9aa6f8a070dcd5c3901187e806ae7748eb1e497805e"
+    },
+    {
+      "path": "golden/exports/doc-fixture-a.json",
+      "sha256": "42288fdd650125838916aa29b0208a063c099fac1fe561a9313d1814f78fc8bb"
+    },
+    {
+      "path": "golden/exports/doc-fixture-b.json",
+      "sha256": "eef6b5503191927209779247a1b2d50b77d2c737b136ed77c3f14442ae9fa16c"
+    },
+    {
+      "path": "golden/exports/doc-fixture-test.json",
+      "sha256": "8fbac7f37cab76c2275e7865d530107d8dc83a83481771fcb4d426a31a48fbf5"
+    },
+    {
+      "path": "golden/gnosis/doc-fixture-a.json",
+      "sha256": "d3291bb3e26512a71caf13b09550d51c46cb49c94bcb5ba1cd33028ef6dec6cf"
+    },
+    {
+      "path": "golden/gnosis/doc-fixture-b.json",
+      "sha256": "9f8aa1282de23da889d3ee85226e9ede4ad472dccd2377648bd14ae717811f16"
+    },
+    {
+      "path": "golden/gnosis/doc-fixture-test.json",
+      "sha256": "ec54eefa3fce0ada5f0f3f1e41c0e58de837bdbcd0faf4f8a7e9b48264ef9199"
+    },
+    {
+      "path": "golden/graphs/doc-fixture-a.json",
+      "sha256": "8def32f178fef3f785ee65caba89dd8481f87223419b3cbfc0b86418f0db4fb9"
+    },
+    {
+      "path": "golden/graphs/doc-fixture-b.json",
+      "sha256": "bd70c23d05b5b31f1547afa0e12583e382de2fc6a1de539ac21c04ff1c69cae6"
+    },
+    {
+      "path": "golden/graphs/doc-fixture-test.json",
+      "sha256": "0edcd4008f9c4c46edc6c81b45193d28c7952fa2666d2fabd8a42001d5ea9552"
+    },
+    {
+      "path": "golden/ontology/ontology.json",
+      "sha256": "a9ea11e239bf2327994aaf12f0c9c8c89027705f03c91502ee606eee9ad0ee19"
+    },
+    {
+      "path": "golden/test-runs/test-run.json",
+      "sha256": "d3eaaa00f74dd172ecb22faf20585b75fe43d34db558627f50d5c60d79bf6eab"
+    },
+    {
+      "path": "projects/minimal-ts/a.test.ts.json",
+      "sha256": "2fddeec87bfd80d9f8779df0845eaf8f8992766f71c8fdd1274d9f6d10844d2f"
+    },
+    {
+      "path": "projects/minimal-ts/a.ts.json",
+      "sha256": "cdc7c21d1ccd5085d4651c771f4b89140622b1c95e0d30f31e3312e9b503b548"
+    },
+    {
+      "path": "projects/minimal-ts/b.js.json",
+      "sha256": "db6ec64d804740f25c6f817de2d0835763cf0cf3ea0b60043bb0b588e5f4d7a0"
+    },
+    {
+      "path": "projects/minimal-ts/project.json",
+      "sha256": "a4e6e4b6d25d974a27bf08caa439254fc6bdeee34a3b420bfe89099f950f29b5"
+    }
+  ]
+}

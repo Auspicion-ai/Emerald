@@ -1,0 +1,58 @@
+{
+  "nodeTypes": [
+    "Block",
+    "Line",
+    "Declaration",
+    "Invocation"
+  ],
+  "fileRootBuiltInKind": "Content",
+  "declareOrder": [
+    "types",
+    "properties",
+    "constraints",
+    "instances"
+  ],
+  "refusalDescriptors": [
+    {
+      "input": {
+        "name": "block"
+      },
+      "expectedRefusal": "ValidationError"
+    },
+    {
+      "input": {
+        "name": "line"
+      },
+      "expectedRefusal": "ValidationError"
+    },
+    {
+      "input": {
+        "name": "declaration"
+      },
+      "expectedRefusal": "ValidationError"
+    },
+    {
+      "input": {
+        "name": "Content"
+      },
+      "expectedRefusal": "ValidationError"
+    },
+    {
+      "input": {
+        "name": "Block",
+        "changed": true
+      },
+      "expectedRefusal": "ConflictError"
+    }
+  ],
+  "unresolvedDescriptors": [
+    {
+      "resolution": "unresolved",
+      "target": null
+    },
+    {
+      "resolution": "external",
+      "target": null
+    }
+  ]
+}

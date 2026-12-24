@@ -1,0 +1,9 @@
+{
+  "text": "export const testValue = 3;\n",
+  "sha256": "f3d5b49f8f784d96616efaf2c1432f3fe9c155defc880a38e33a81ceecab432b",
+  "lineCount": 1,
+  "revision": 1,
+  "documentId": "doc-fixture-test",
+  "schema": "emerald-code-graph/1",
+  "engineResponse": true
+}

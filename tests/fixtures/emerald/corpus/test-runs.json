@@ -1,0 +1,24 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "test-runs",
+  "entries": [
+    {
+      "descriptor": "transform-rewrite",
+      "input": {
+        "rewriteSource": true
+      },
+      "expectedRefusal": "UnsupportedEdit"
+    },
+    {
+      "descriptor": "transform-source",
+      "input": {
+        "transformSource": true
+      },
+      "expectedRefusal": "OperationUnsupported"
+    },
+    {
+      "descriptor": "tamper-order",
+      "expectedRefusal": "CoverageDataInvalid"
+    }
+  ]
+}

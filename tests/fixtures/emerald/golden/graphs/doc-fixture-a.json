@@ -1,0 +1,131 @@
+{
+  "schema": "emerald-code-graph/1",
+  "documentType": "source-file",
+  "file": {
+    "path": "a.ts",
+    "language": "typescript",
+    "contentHash": "2a0544de7fc18d696cd029df995dace426f2bd4793490447c8a19ddf95febc0f",
+    "finalNewline": true,
+    "lineCount": 2,
+    "originalEol": "lf",
+    "adapterVersion": "1.0.0"
+  },
+  "root": {
+    "id": "f:root",
+    "value": {
+      "kind": "file",
+      "schema": "emerald-code-graph/1",
+      "path": "a.ts",
+      "language": "typescript",
+      "finalNewline": true,
+      "lineCount": 2,
+      "contentHash": "2a0544de7fc18d696cd029df995dace426f2bd4793490447c8a19ddf95febc0f",
+      "blockCount": 1,
+      "nextLocalId": 6,
+      "originalEol": "lf",
+      "adapterVersion": "1.0.0"
+    }
+  },
+  "blocks": [
+    {
+      "id": "b:1",
+      "parentId": "f:root",
+      "blockKind": "function",
+      "name": "hello",
+      "startLine": 2,
+      "endLine": 2,
+      "ordinalInParent": 0
+    }
+  ],
+  "lines": [
+    {
+      "id": "l:2",
+      "line": 1,
+      "text": "export const alpha = 1;",
+      "parentBlockId": null
+    },
+    {
+      "id": "l:3",
+      "line": 2,
+      "text": "export function hello() { return alpha; }",
+      "parentBlockId": "b:1"
+    }
+  ],
+  "declarations": [
+    {
+      "id": "d:4",
+      "parentLine": "l:2",
+      "declarationKind": "const",
+      "name": "alpha",
+      "symbolId": "sym:4",
+      "scopeBlockId": "f:root",
+      "line": 1,
+      "column": 14,
+      "endColumn": 19,
+      "exported": true
+    },
+    {
+      "id": "d:5",
+      "parentLine": "l:3",
+      "declarationKind": "function",
+      "name": "hello",
+      "symbolId": "sym:5",
+      "scopeBlockId": "f:root",
+      "line": 2,
+      "column": 17,
+      "endColumn": 22,
+      "exported": true
+    }
+  ],
+  "invocations": [],
+  "relations": [
+    {
+      "from": {
+        "documentId": null,
+        "nodeId": "f:root"
+      },
+      "to": {
+        "documentId": null,
+        "nodeId": "d:4"
+      },
+      "relationType": "declares",
+      "resolution": "local"
+    },
+    {
+      "from": {
+        "documentId": null,
+        "nodeId": "f:root"
+      },
+      "to": {
+        "documentId": null,
+        "nodeId": "d:5"
+      },
+      "relationType": "declares",
+      "resolution": "local"
+    },
+    {
+      "from": {
+        "documentId": null,
+        "nodeId": "d:4"
+      },
+      "to": {
+        "documentId": null,
+        "nodeId": "f:root"
+      },
+      "relationType": "exports",
+      "resolution": "local"
+    },
+    {
+      "from": {
+        "documentId": null,
+        "nodeId": "d:5"
+      },
+      "to": {
+        "documentId": null,
+        "nodeId": "f:root"
+      },
+      "relationType": "exports",
+      "resolution": "local"
+    }
+  ]
+}

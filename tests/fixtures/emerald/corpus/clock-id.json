@@ -1,0 +1,29 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "clock-id",
+  "entries": [
+    {
+      "descriptor": "fixed-clock",
+      "at": "2026-01-01T00:00:00.000Z",
+      "tickMs": 1000
+    },
+    {
+      "descriptor": "fixed-ids",
+      "document": [
+        "doc-1"
+      ],
+      "correlation": [
+        "corr-harness-0001"
+      ],
+      "request": [
+        "req-harness-0001"
+      ],
+      "preview": [
+        "prv-1"
+      ],
+      "review": [
+        "rev-0123456789abcdef"
+      ]
+    }
+  ]
+}

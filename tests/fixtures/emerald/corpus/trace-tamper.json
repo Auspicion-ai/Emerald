@@ -1,0 +1,47 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "trace-tamper",
+  "entries": [
+    {
+      "descriptor": "negative-count",
+      "input": {
+        "traceVersion": 1,
+        "complete": true,
+        "events": [
+          {
+            "testId": "t",
+            "documentId": "doc-a",
+            "line": 1,
+            "executions": -1,
+            "totalTimeUs": 1
+          }
+        ]
+      },
+      "expectedRefusal": "CoverageDataInvalid"
+    },
+    {
+      "descriptor": "duplicate-row",
+      "input": {
+        "traceVersion": 1,
+        "complete": true,
+        "events": [
+          {
+            "testId": "t",
+            "documentId": "doc-a",
+            "line": 1,
+            "executions": 1,
+            "totalTimeUs": 1
+          },
+          {
+            "testId": "t",
+            "documentId": "doc-a",
+            "line": 1,
+            "executions": 1,
+            "totalTimeUs": 1
+          }
+        ]
+      },
+      "expectedRefusal": "CoverageDataInvalid"
+    }
+  ]
+}

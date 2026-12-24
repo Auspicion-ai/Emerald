@@ -1,0 +1,9 @@
+{
+  "text": "export const alpha = 1;\nexport function hello() { return alpha; }\n",
+  "sha256": "2a0544de7fc18d696cd029df995dace426f2bd4793490447c8a19ddf95febc0f",
+  "lineCount": 2,
+  "revision": 1,
+  "documentId": "doc-fixture-a",
+  "schema": "emerald-code-graph/1",
+  "engineResponse": true
+}

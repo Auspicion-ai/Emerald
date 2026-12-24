@@ -1,0 +1,133 @@
+{
+  "document_id": "doc-fixture-test",
+  "nodes": [
+    {
+      "document_id": "doc-fixture-test",
+      "node_id": "f:root",
+      "kind": "Content",
+      "value": "{\"adapterVersion\":\"1.0.0\",\"blockCount\":0,\"contentHash\":\"f3d5b49f8f784d96616efaf2c1432f3fe9c155defc880a38e33a81ceecab432b\",\"finalNewline\":true,\"kind\":\"file\",\"language\":\"typescript\",\"lineCount\":1,\"nextLocalId\":3,\"originalEol\":\"lf\",\"path\":\"a.test.ts\",\"schema\":\"emerald-code-graph/1\"}",
+      "fact_key": null,
+      "target": null
+    },
+    {
+      "document_id": "doc-fixture-test",
+      "node_id": "l:1",
+      "kind": "Content",
+      "value": "export const testValue = 3;",
+      "fact_key": null,
+      "target": null
+    },
+    {
+      "document_id": "doc-fixture-test",
+      "node_id": "d:2",
+      "kind": "Content",
+      "value": "{\"column\":14,\"declarationKind\":\"const\",\"endColumn\":23,\"exported\":true,\"kind\":\"declaration\",\"line\":1,\"name\":\"testValue\",\"scopeBlockId\":\"f:root\",\"symbolId\":\"sym:2\"}",
+      "fact_key": null,
+      "target": null
+    }
+  ],
+  "edges": [
+    {
+      "document_id": "doc-fixture-test",
+      "kind": "DocHead",
+      "from": {
+        "document_id": "doc-fixture-test",
+        "node_id": "ROOT"
+      },
+      "to": {
+        "document_id": "doc-fixture-test",
+        "node_id": "f:root"
+      }
+    },
+    {
+      "document_id": "doc-fixture-test",
+      "kind": "DocChild",
+      "from": {
+        "document_id": "doc-fixture-test",
+        "node_id": "f:root"
+      },
+      "to": {
+        "document_id": "doc-fixture-test",
+        "node_id": "l:1"
+      }
+    },
+    {
+      "document_id": "doc-fixture-test",
+      "kind": "DocChild",
+      "from": {
+        "document_id": "doc-fixture-test",
+        "node_id": "l:1"
+      },
+      "to": {
+        "document_id": "doc-fixture-test",
+        "node_id": "d:2"
+      }
+    },
+    {
+      "document_id": "doc-fixture-test",
+      "kind": "NextSection",
+      "from": {
+        "document_id": "doc-fixture-test",
+        "node_id": "f:root"
+      },
+      "to": {
+        "document_id": "doc-fixture-test",
+        "node_id": "l:1"
+      }
+    },
+    {
+      "document_id": "doc-fixture-test",
+      "kind": "NextSection",
+      "from": {
+        "document_id": "doc-fixture-test",
+        "node_id": "l:1"
+      },
+      "to": {
+        "document_id": "doc-fixture-test",
+        "node_id": "d:2"
+      }
+    },
+    {
+      "document_id": "doc-fixture-test",
+      "kind": "DocEnd",
+      "from": {
+        "document_id": "doc-fixture-test",
+        "node_id": "d:2"
+      },
+      "to": {
+        "document_id": "doc-fixture-test",
+        "node_id": "END"
+      }
+    },
+    {
+      "document_id": "doc-fixture-test",
+      "kind": "Relation",
+      "from": {
+        "document_id": "doc-fixture-test",
+        "node_id": "f:root"
+      },
+      "to": {
+        "document_id": "doc-fixture-test",
+        "node_id": "d:2"
+      },
+      "relation_type": "declares",
+      "state": null,
+      "cross_wiki": false
+    },
+    {
+      "document_id": "doc-fixture-test",
+      "kind": "Relation",
+      "from": {
+        "document_id": "doc-fixture-test",
+        "node_id": "d:2"
+      },
+      "to": {
+        "document_id": "doc-fixture-test",
+        "node_id": "f:root"
+      },
+      "relation_type": "exports",
+      "state": null,
+      "cross_wiki": false
+    }
+  ]
+}

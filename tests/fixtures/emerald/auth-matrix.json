@@ -1,0 +1,63 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "auth-matrix",
+  "entries": [
+    {
+      "principal": "guest",
+      "roles": [
+        "guest"
+      ],
+      "kind": "human",
+      "tool": "emerald.file.save",
+      "group": "emerald-edit",
+      "expected": "NotAuthorized"
+    },
+    {
+      "principal": "guest",
+      "roles": [
+        "guest"
+      ],
+      "kind": "human",
+      "tool": "emerald.project.list",
+      "group": "read",
+      "expected": "allow"
+    },
+    {
+      "principal": "user",
+      "roles": [
+        "user"
+      ],
+      "kind": "human",
+      "tool": "emerald.file.save",
+      "group": "emerald-edit",
+      "expected": "allow"
+    },
+    {
+      "principal": "agent",
+      "roles": [],
+      "kind": "agent",
+      "tool": "emerald.file.save",
+      "group": "emerald-edit",
+      "expected": "allow"
+    },
+    {
+      "principal": "disabled-group",
+      "roles": [
+        "admin"
+      ],
+      "kind": "human",
+      "tool": "emerald.file.save",
+      "group": "emerald-edit",
+      "granted": false,
+      "expected": "ToolGroupDisabled"
+    },
+    {
+      "principal": "agent-review",
+      "roles": [],
+      "kind": "agent",
+      "tool": "emerald.review.approve",
+      "group": "emerald-review",
+      "expected": "NotAuthorized"
+    }
+  ]
+}

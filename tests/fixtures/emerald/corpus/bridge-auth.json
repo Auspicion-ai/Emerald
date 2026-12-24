@@ -1,0 +1,46 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "bridge-auth",
+  "entries": [
+    {
+      "descriptor": "missing-capability",
+      "expectedRefusal": "Unauthenticated"
+    },
+    {
+      "descriptor": "wrong-aud",
+      "expectedRefusal": "Unauthenticated"
+    },
+    {
+      "descriptor": "wrong-scope",
+      "expectedRefusal": "Unauthenticated"
+    },
+    {
+      "descriptor": "wrong-module",
+      "expectedRefusal": "Unauthenticated"
+    },
+    {
+      "descriptor": "expired",
+      "expectedRefusal": "Unauthenticated"
+    },
+    {
+      "descriptor": "jti-replay",
+      "expectedRefusal": "Unauthenticated"
+    },
+    {
+      "descriptor": "revoked",
+      "expectedRefusal": "Unauthenticated"
+    },
+    {
+      "descriptor": "retired-kid",
+      "expectedRefusal": "Unauthenticated"
+    },
+    {
+      "descriptor": "valid-boundary-ttl",
+      "expected": "authenticated"
+    },
+    {
+      "descriptor": "rotated-kid-overlap",
+      "expected": "authenticated"
+    }
+  ]
+}

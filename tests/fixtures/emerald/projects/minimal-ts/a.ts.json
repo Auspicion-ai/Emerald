@@ -1,0 +1,3 @@
+{
+  "text": "export const alpha = 1;\nexport function hello() { return alpha; }\n"
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "redaction-markers",
+  "entries": [
+    {
+      "id": "fake-token",
+      "marker": "FAKE_TOKEN_MARKER_9f3"
+    },
+    {
+      "id": "fake-bearer",
+      "marker": "Bearer FAKE_BEARER_MARKER_8a2"
+    },
+    {
+      "id": "fake-cookie",
+      "marker": "cookie=FAKE_COOKIE_MARKER_7b1"
+    },
+    {
+      "id": "fake-host-path",
+      "marker": "/home/harness-fake-path/secret.ts"
+    },
+    {
+      "id": "fake-stack",
+      "marker": "at fakeStack (/home/harness-fake-path/stack.ts:1:2)"
+    }
+  ]
+}

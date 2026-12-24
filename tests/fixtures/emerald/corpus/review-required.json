@@ -1,0 +1,54 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "review-required",
+  "entries": [
+    {
+      "kind": "pending",
+      "reviewId": "rev-0123456789abcdef",
+      "projectId": "prj-fixture",
+      "origin": "llm",
+      "tool": "emerald.file.save",
+      "priorState": "existing",
+      "status": "pending"
+    },
+    {
+      "kind": "pending",
+      "reviewId": "rev-abcdef0123456789",
+      "projectId": "prj-fixture",
+      "origin": "mcp",
+      "tool": "emerald.fact.compile",
+      "priorState": "absent",
+      "status": "pending"
+    },
+    {
+      "kind": "action",
+      "action": "approve",
+      "caller": {
+        "transport": "window",
+        "kind": "human",
+        "roles": [
+          "admin"
+        ]
+      },
+      "expected": "approved"
+    },
+    {
+      "kind": "action",
+      "action": "approve",
+      "caller": {
+        "transport": "http",
+        "kind": "agent",
+        "roles": []
+      },
+      "expectedRefusal": "NotAuthorized"
+    },
+    {
+      "kind": "queue",
+      "filter": {
+        "origin": "human"
+      },
+      "expectedMatchCount": 0,
+      "emptyState": "emerald-review-empty"
+    }
+  ]
+}

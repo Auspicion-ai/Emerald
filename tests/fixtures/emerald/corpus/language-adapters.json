@@ -1,0 +1,32 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "language-adapters",
+  "entries": [
+    {
+      "language": "typescript",
+      "path": "a.ts",
+      "expected": "supported"
+    },
+    {
+      "language": "javascript",
+      "path": "b.js",
+      "expected": "supported"
+    },
+    {
+      "language": "python",
+      "path": "c.py",
+      "expectedRefusal": "UnsupportedLanguage"
+    },
+    {
+      "language": "ruby",
+      "path": "d.rb",
+      "expectedRefusal": "UnsupportedLanguage"
+    },
+    {
+      "descriptor": "alternate-adapter",
+      "language": "zig",
+      "port": "ParserPort",
+      "expected": "registered"
+    }
+  ]
+}

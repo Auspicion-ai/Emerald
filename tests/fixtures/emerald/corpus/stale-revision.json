@@ -1,0 +1,27 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "stale-revision",
+  "entries": [
+    {
+      "descriptor": "commit-stale",
+      "documentId": "doc-fixture-a",
+      "baseRevision": 0,
+      "currentRevision": 1,
+      "expectedRefusal": "ConflictError"
+    },
+    {
+      "descriptor": "batch-rollback",
+      "operations": [
+        {
+          "documentId": "doc-fixture-a",
+          "baseRevision": 1
+        },
+        {
+          "documentId": "doc-fixture-b",
+          "baseRevision": 0
+        }
+      ],
+      "expectedRefusal": "ConflictError"
+    }
+  ]
+}

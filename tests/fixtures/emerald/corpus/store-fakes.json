@@ -1,0 +1,26 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "store-fakes",
+  "entries": [
+    {
+      "descriptor": "stale-409",
+      "status": 409,
+      "expectedRefusal": "ConflictError"
+    },
+    {
+      "descriptor": "unauth-401",
+      "status": 401,
+      "expectedRefusal": "Unauthenticated"
+    },
+    {
+      "descriptor": "validation-422",
+      "status": 422,
+      "expectedRefusal": "ValidationError"
+    },
+    {
+      "descriptor": "unavailable-503",
+      "status": 503,
+      "expectedRefusal": "EngineUnavailable"
+    }
+  ]
+}

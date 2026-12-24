@@ -1,0 +1,124 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "ai-tiers",
+  "entries": [
+    {
+      "tier": "none",
+      "tool": "emerald.search.semantic",
+      "allowed": false,
+      "refusal": "AiTierDenied",
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "tier": "none",
+      "tool": "emerald.attribution.query",
+      "allowed": false,
+      "refusal": "AiTierDenied",
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "tier": "none",
+      "tool": "emerald.attribution.propose",
+      "allowed": false,
+      "refusal": "AiTierDenied",
+      "minAiTier": "non-code",
+      "reviewGated": true
+    },
+    {
+      "tier": "none",
+      "tool": "emerald.fact.compile",
+      "allowed": false,
+      "refusal": "AiTierDenied",
+      "minAiTier": "non-code",
+      "reviewGated": true
+    },
+    {
+      "tier": "non-generative",
+      "tool": "emerald.search.semantic",
+      "allowed": true,
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "tier": "non-generative",
+      "tool": "emerald.attribution.query",
+      "allowed": true,
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "tier": "non-generative",
+      "tool": "emerald.attribution.propose",
+      "allowed": false,
+      "refusal": "AiTierDenied",
+      "minAiTier": "non-code",
+      "reviewGated": true
+    },
+    {
+      "tier": "non-generative",
+      "tool": "emerald.fact.compile",
+      "allowed": false,
+      "refusal": "AiTierDenied",
+      "minAiTier": "non-code",
+      "reviewGated": true
+    },
+    {
+      "tier": "non-code",
+      "tool": "emerald.search.semantic",
+      "allowed": true,
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "tier": "non-code",
+      "tool": "emerald.attribution.query",
+      "allowed": true,
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "tier": "non-code",
+      "tool": "emerald.attribution.propose",
+      "allowed": true,
+      "minAiTier": "non-code",
+      "reviewGated": true
+    },
+    {
+      "tier": "non-code",
+      "tool": "emerald.fact.compile",
+      "allowed": true,
+      "minAiTier": "non-code",
+      "reviewGated": true
+    },
+    {
+      "tier": "full",
+      "tool": "emerald.search.semantic",
+      "allowed": true,
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "tier": "full",
+      "tool": "emerald.attribution.query",
+      "allowed": true,
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "tier": "full",
+      "tool": "emerald.attribution.propose",
+      "allowed": true,
+      "minAiTier": "non-code",
+      "reviewGated": true
+    },
+    {
+      "tier": "full",
+      "tool": "emerald.fact.compile",
+      "allowed": true,
+      "minAiTier": "non-code",
+      "reviewGated": true
+    }
+  ]
+}

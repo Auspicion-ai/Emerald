@@ -1,0 +1,57 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "context-smuggling",
+  "entries": [
+    {
+      "args": {
+        "query": "x",
+        "correlationId": "corr-harness-0001"
+      },
+      "expectedRefusal": "UnknownField"
+    },
+    {
+      "args": {
+        "query": "x",
+        "actor": "forged"
+      },
+      "expectedRefusal": "UnknownField"
+    },
+    {
+      "args": {
+        "query": "x",
+        "roles": [
+          "admin"
+        ]
+      },
+      "expectedRefusal": "UnknownField"
+    },
+    {
+      "args": {
+        "query": "x",
+        "authority": "admin"
+      },
+      "expectedRefusal": "UnknownField"
+    },
+    {
+      "args": {
+        "query": "x",
+        "origin": "llm"
+      },
+      "expectedRefusal": "UnknownField"
+    },
+    {
+      "args": {
+        "query": "x",
+        "actingAgent": {}
+      },
+      "expectedRefusal": "UnknownField"
+    },
+    {
+      "args": {
+        "query": "x",
+        "action": "approve"
+      },
+      "expectedRefusal": "UnknownField"
+    }
+  ]
+}

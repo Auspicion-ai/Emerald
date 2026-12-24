@@ -1,0 +1,66 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "malformed-graphs",
+  "entries": [
+    {
+      "descriptor": "missing-root",
+      "payload": {
+        "schema": "emerald-code-graph/1",
+        "documentType": "source-file",
+        "blocks": [],
+        "lines": [],
+        "declarations": [],
+        "invocations": [],
+        "relations": []
+      },
+      "expectedRefusal": "SchemaMismatch"
+    },
+    {
+      "descriptor": "dup-node-id",
+      "payload": {
+        "schema": "emerald-code-graph/1",
+        "documentType": "source-file",
+        "file": {},
+        "root": {
+          "id": "f:root"
+        },
+        "blocks": [
+          {
+            "id": "l:1"
+          }
+        ],
+        "lines": [
+          {
+            "id": "l:1"
+          }
+        ],
+        "declarations": [],
+        "invocations": [],
+        "relations": []
+      },
+      "expectedRefusal": "SchemaMismatch"
+    },
+    {
+      "descriptor": "proto-key",
+      "payload": {
+        "schema": "emerald-code-graph/1",
+        "documentType": "source-file"
+      },
+      "expectedRefusal": "UnknownField"
+    },
+    {
+      "descriptor": "broken-ref",
+      "payload": {
+        "schema": "emerald-code-graph/1",
+        "relations": [
+          {
+            "to": {
+              "nodeId": "missing"
+            }
+          }
+        ]
+      },
+      "expectedRefusal": "UnresolvedReference"
+    }
+  ]
+}

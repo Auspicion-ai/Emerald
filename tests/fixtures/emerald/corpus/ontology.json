@@ -1,0 +1,20 @@
+{
+  "schema": "emerald-oracle-fixtures/1",
+  "kind": "ontology",
+  "entries": [
+    {
+      "descriptor": "lowercase-block",
+      "input": {
+        "name": "block"
+      },
+      "expectedRefusal": "ValidationError"
+    },
+    {
+      "descriptor": "reserved-content",
+      "input": {
+        "name": "Content"
+      },
+      "expectedRefusal": "ValidationError"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "text": "export const beta = 2;\n",
+  "sha256": "c0e2fb2776b08b94996d043b7cd19fae0dd5d4d2b987a185000dfd423d8c4fdf",
+  "lineCount": 1,
+  "revision": 1,
+  "documentId": "doc-fixture-b",
+  "schema": "emerald-code-graph/1",
+  "engineResponse": true
+}

@@ -1,0 +1,128 @@
+{
+  "schema": "emerald-test-run/1",
+  "rawTrace": {
+    "traceVersion": 1,
+    "complete": true,
+    "events": [
+      {
+        "testId": "test-a",
+        "documentId": "doc-fixture-a",
+        "line": 1,
+        "executions": 1,
+        "totalTimeUs": 10
+      },
+      {
+        "testId": "test-a",
+        "documentId": "doc-fixture-a",
+        "line": 2,
+        "executions": 2,
+        "totalTimeUs": 3000
+      },
+      {
+        "testId": "test-b",
+        "documentId": "doc-fixture-a",
+        "line": 1,
+        "executions": 1,
+        "totalTimeUs": 100
+      }
+    ]
+  },
+  "goldenRecord": {
+    "schema": "emerald-test-run/1",
+    "runId": "run-fixture-1",
+    "projectId": "prj-fixture",
+    "wikiId": "wiki-prj-fixture",
+    "profileId": "profile-fixture",
+    "runnerVersion": "1.0.0",
+    "framework": "node-test",
+    "debugSettings": {
+      "lineMetrics": true,
+      "preciseCoverage": true,
+      "profiler": "sampling",
+      "samplingIntervalUs": 1000,
+      "reporterHook": true,
+      "framework": "node-test"
+    },
+    "debugSettingsKey": "b09dfc9e9117df39c5b4ab34c8c87a4828763fbfe4b537857f7277d1b0ccb3a4",
+    "startedAt": "2026-01-01T00:00:00.000Z",
+    "endedAt": "2026-01-01T00:00:02.500Z",
+    "durationUs": 2500000,
+    "status": "failed",
+    "summary": {
+      "totalTests": 2,
+      "passed": 1,
+      "failed": 1,
+      "skipped": 0,
+      "errored": 0,
+      "totalExecutions": 4,
+      "totalLineRows": 3
+    },
+    "tests": [
+      {
+        "testId": "test-a",
+        "outcome": "passed",
+        "durationUs": 500,
+        "executions": 3,
+        "lineCount": 2
+      },
+      {
+        "testId": "test-b",
+        "outcome": "failed",
+        "durationUs": 1000,
+        "executions": 1,
+        "lineCount": 1
+      }
+    ],
+    "lines": [
+      {
+        "testId": "test-a",
+        "documentId": "doc-fixture-a",
+        "path": "a.ts",
+        "line": 1,
+        "executions": 1,
+        "totalTimeUs": 10,
+        "averageTimeUs": 10,
+        "outcome": "passed"
+      },
+      {
+        "testId": "test-a",
+        "documentId": "doc-fixture-a",
+        "path": "a.ts",
+        "line": 2,
+        "executions": 2,
+        "totalTimeUs": 3000,
+        "averageTimeUs": 1500,
+        "outcome": "passed"
+      },
+      {
+        "testId": "test-b",
+        "documentId": "doc-fixture-a",
+        "path": "a.ts",
+        "line": 1,
+        "executions": 1,
+        "totalTimeUs": 100,
+        "averageTimeUs": 100,
+        "outcome": "failed"
+      }
+    ],
+    "samplingPrecision": {
+      "kind": "cpu-samples",
+      "intervalUs": 1000,
+      "note": "Per-line times are sampled CPU time at samplingIntervalUs granularity, not exact wall-clock time."
+    }
+  },
+  "transformRequests": [
+    {
+      "input": {
+        "rewriteSource": true
+      },
+      "expectedRefusal": "UnsupportedEdit"
+    },
+    {
+      "input": {
+        "transformSource": true
+      },
+      "expectedRefusal": "OperationUnsupported"
+    }
+  ]
+}
