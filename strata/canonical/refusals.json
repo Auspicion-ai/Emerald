@@ -342,6 +342,12 @@
       "class": "internal",
       "logLevel": "error",
       "trigger": "unexpected internal failure; never exposes stack traces or raw paths to callers"
+    },
+    {
+      "name": "AgentFenceDenied",
+      "class": "authority",
+      "logLevel": "warn",
+      "trigger": "fenced agent requested a read, projection, write, section, test, derived resource, or request scope outside the effective agent fence"
     }
   ]
 }

@@ -46,10 +46,12 @@ Each scenario is an end-to-end session with preconditions, steps, oracle asserti
 | **E2E-21** | Admission/namespace/event parity | install duplicate public leaf module; duplicate/unknown UI ids; `emerald.search.openFile` event from search to editor | duplicate leaf refuses module `app-namespace-claimed` atomically; invalid UI id maps to canonical `InvalidArgument`/`InvalidState`, prior paint retained; valid search event opens/focuses file line through editor's own tool | AV-11, AV-17, AV-18 | PWS-05/12 |
 | **E2E-22** | Soak / reconnect | 200 edit/save/close + refactor/test cycles; bridge/engine restart; change-feed reconnect with cursor jump; review queue churn | no duplicate docs, no lost committed revision, resync re-reads affected graph, bounded queues/temp cleanup, review queue/limits hold, latest metrics remain queryable | AV-05, AV-13 | PWS-13 |
 | **E2E-23** | Security/log redaction sweep | fake markers for bearer/cookie/password/token/capability/host path/source/stack in failures/comments/events/provider output | sink/rendered HTML/export/receipts/parity contain no raw marker/secrets; comments redacted in logs but bounded intact feedback to acting agent; no stack to client | AV-02, AV-09 | PWS-12 |
+| **E2E-24** | Agent fence read/write confinement | operator blanket + per-principal fence; agent reads signature-only and writes only section between stable line-node anchors while inserting lines; agent attempts read outside signature, write outside/anchor tamper, export/graph/search/refactor/test alternate-tool access; request envelope narrows, cannot widen; args fence keys refused | allowed projection/write succeeds with anchors preserved; every out-of-fence path returns canonical `AgentFenceDenied`/policy refusal with zero mutation/provider/handler call and redacted log; human UI unaffected; unfenced control unchanged | AV-01, AV-09, AV-10, AV-19, AV-20, AV-21 | PWS-16 |
+| **E2E-25** | Agent fence review/multi-agent isolation | stage fenced agent change under Review Required; narrow/revoke fence before approval; two agents with disjoint fences plus unfenced human reviewer; bulk review attempt | staged candidate locked to fence digest; approval within fence commits; narrowing/revocation -> `ConflictError` stale zero mutation; human cannot widen; agents isolated; no cross-agent cache/projection leak | AV-01, AV-05, AV-08, AV-09, AV-19, AV-20 | PWS-16 |
 
 ## 3. Attack batteries
 
-`ATK-E2E-01`…`ATK-E2E-12` are canonical in `strata/canonical/attack-vectors.json` and mapped in `strata/L1/attack-surface-analysis.md`. Each battery is a live/process scenario set; a row passes only when expected refusal, zero-mutation assertion, and redacted log assertion all hold. Playwright session anchors are in `playwright-session-tests.md`.
+`ATK-E2E-01`…`ATK-E2E-13` are canonical in `strata/canonical/attack-vectors.json` and mapped in `strata/L1/attack-surface-analysis.md`. Each battery is a live/process scenario set; a row passes only when expected refusal, zero-mutation assertion, and redacted log assertion all hold. Playwright session anchors are in `playwright-session-tests.md`.
 
 ## 4. Parity classes
 
@@ -65,9 +67,11 @@ Each scenario is an end-to-end session with preconditions, steps, oracle asserti
 - All malformed cases assert: canonical refusal, structured log fields (`level`, `subsystem`, `event`, `operation`, `correlationId`, `at`; `refusal`, `subject`, `field`, redacted `detail`), no state mutation, no uncaught throw/unhandled rejection.
 - Export oracle: repeated compile of same committed graph yields byte-identical UTF-8 and SHA-256 at fixed clock/id fixtures.
 - Cascade atomicity: a single failing op leaves every target at pre-batch revision/graph hash.
+- Agent fences: effective fence is blanket ∩ per-principal ∩ request-scoped narrowing; allowed read projection/write section produces exact expected result, every out-of-fence denial has zero mutation/provider/handler call, and unfenced/human control paths remain unchanged.
 - Review Required: Approve/Reject without comment emit no agent feedback; any non-empty comment is logged (redacted) and returned intact within bound to acting agent; Revise always pings; Approve with stale base refuses without overwrite.
 - Coverage record determinism: fixed fake trace yields identical counts/times; real debug run records settings/runner version.
 - Live UI/Playwright leg requires usable display; without one the leg is parked explicitly, never reported green.
+- PWS-16/E2E-24/E2E-25 live fence execution requires FR-FOUNDATION-03 live battery seam; if unavailable it is explicitly parked/partial with reason `foundation-battery-seam-unavailable`, never app-green.
 
 ## 6. Fixtures
 
@@ -77,7 +81,7 @@ Fixed fixtures under `tests/fixtures/emerald/` (planned): minimal project with t
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
 - **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
-- **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
+- **Census:** 58 refusals, 51 limits, 21 global vectors, 13 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
 - **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.

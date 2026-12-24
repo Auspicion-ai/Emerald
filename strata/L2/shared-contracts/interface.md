@@ -1,8 +1,8 @@
 # Shared Contracts — Interface
 
 - **Subdivision:** `shared-contracts` · **Prefix:** `SC` · **Status:** DRAFT.
-- **Purpose:** one pure, dependency-free contract boundary for Emerald types, validation, structured refusals/logging, canonical limits/IDs, AI tier gating, review staging/action/filter contracts, transport context, and provider ports. No persistence, UI, parser, or provider implementation lives here.
-- **Ruled decisions applied:** `Ruled decision D-04` (per-file Gnosis documents and ontology annotations), `Ruled decision D-07` (export compiler and Gnosis rejected export request), `Ruled decision D-09` (four AI permission tiers and `AiTierDenied`), `Ruled decision D-10` (distinct `emerald-tests` module), `Ruled decision D-12` (TypeScript/JavaScript first plus separate language adapter modules), `Ruled decision D-17` (host capability and bridge fail-closed; FR-FOUNDATION-01), `Ruled decision D-18` (transport context outside business args), `Ruled decision D-19` (Review Required staging, comments, pane filters/bulk scope), `Ruled decision D-20` (review actions restricted to authenticated window admin (Emerald Operator authority) human sessions), `Ruled decision D-21` (Option A trusted invocation context: opaque `InvocationHandle` + per-call signed capability), `Ruled decision D-22` (Option A authenticated host→bridge control channel for key rotation/revocation + short-lived per-call capabilities), `Ruled decision D-23` (Option B event-bus correlated review staging; no review provider port), `Ruled decision D-24` (Option A `editor-ui` review handler as sole staged approver via `gnosis-store.approveStagedBatch`; `refactor-cascade` registers no committer).
+- **Purpose:** one pure, dependency-free contract boundary for Emerald types, validation, structured refusals/logging, canonical limits/IDs, AI tier gating, review staging/action/filter contracts, optional agent work fences, transport context, and provider ports. No persistence, UI, parser, or provider implementation lives here.
+- **Ruled decisions applied:** `Ruled decision D-04` (per-file Gnosis documents and ontology annotations), `Ruled decision D-07` (export compiler and Gnosis rejected export request), `Ruled decision D-09` (four AI permission tiers and `AiTierDenied`), `Ruled decision D-10` (distinct `emerald-tests` module), `Ruled decision D-12` (TypeScript/JavaScript first plus separate language adapter modules), `Ruled decision D-17` (host capability and bridge fail-closed; FR-FOUNDATION-01), `Ruled decision D-18` (transport context outside business args), `Ruled decision D-19` (Review Required staging, comments, pane filters/bulk scope), `Ruled decision D-20` (review actions restricted to authenticated window admin (Emerald Operator authority) human sessions), `Ruled decision D-21` (Option A trusted invocation context: opaque `InvocationHandle` + per-call signed capability), `Ruled decision D-22` (Option A authenticated host→bridge control channel for key rotation/revocation + short-lived per-call capabilities), `Ruled decision D-23` (Option B event-bus correlated review staging; no review provider port), `Ruled decision D-24` (Option A `editor-ui` review handler as sole staged approver via `gnosis-store.approveStagedBatch`; `refactor-cascade` registers no committer), `Ruled decision D-30` (optional agent work fences: closed `emerald-agent-fence/1` policy/envelope model, intersection-only effective fence, default-deny projection/section scopes, review binding lock; FR-EMERALD-02).
 
 ## 1. Provides
 
@@ -11,13 +11,14 @@
 - Pure validators: closed objects, strings, ids, project-relative paths, bounded arrays/JSON payloads, canonical JSON serialization (reject prototype-polluting keys, duplicate keys, lone surrogates, non-finite numbers).
 - AI permission tier model and gate helper (`AiTier`, canonical ascending order, `requireAiTier` -> `AiTierDenied`) matching canonical `aiTiers` and `toolCatalog[].minAiTier`.
 - Review Required contract types and pure validators: `ChangeOrigin` (`llm`/`mcp`/`human`), `PendingReview` (`priorState: 'existing' | 'absent'`; stale tombstone lifecycle), unified `ReviewTarget`/`ReviewHighlightRange`/`ReviewHighlight`, `ReviewStageResult`, `ReviewStageRequest`/`ReviewStageReply` for canonical event-bus staging events `emerald.review.stageRequest`/`emerald.review.stageReply`, `PendingReviewStatus`, `ReviewFilter`, `ReviewBulkSnapshot` (bulk ordering `projectId asc, reviewId asc`), `ReviewAction`/`ReviewBulkAction`/`ReviewComment`, `ReviewAgentFeedback`, `ReviewPolicy`, canonical `ReviewEventName` and `ReviewStageEventName` values, review comment redaction/feedback helper (`redactReviewCommentForLog`, `buildReviewAgentFeedback`), stage request/reply/result validators, and D-20 review action authority helper (`requireReviewActionAuthority`). Pending review storage itself is owned by `editor-ui` and is non-authoritative; no review-storage/staging provider port exists (D-23).
+- D-30 optional agent work fence contract: closed `emerald-agent-fence/1` types `AgentFencePolicySnapshot`, `AgentFencePolicy`, `AgentFenceIdentityMatch`, `AgentFenceFileRule`, `AgentFenceReadMode`, `AgentFenceWriteMode`, `AgentFenceLineRange`, `AgentFenceLineAnchor`, `AgentFenceSection`, `AgentFenceDeclarationSelector`, `AgentFenceDerivedRule`, `AgentFenceRequestEnvelope`, `AgentFenceIdentity`, `AgentFenceContext`, `AgentFenceAnchorResolver`, and non-secret `AgentFenceReviewBinding`; pure validators for snapshot/policy/envelope/context/identity/binding, deterministic snapshot and request-envelope digests, intersection evaluator (blanket ∩ principal ∩ request-scoped, narrowing only), path matching (project-relative segment-safe exact/prefix/exclude), read/write/section/signature/derived/test-run predicates, and review-binding comparison helpers. Fence contract fields are added to shared `PendingReview`/`ReviewStageRequest` (optional binding, required for fenced agents), `ToolInvocation` (optional trusted `requestFence`), `ToolGate`/`ToolContext` (required `fence` with inactive default), and an optional `PrincipalResolver.resolveFence` seam (concrete resolver owned by `mcp-contract`). No new provider port is added (D-05 unchanged); canonical `agentFence` is the single source for schema, modes, derived kinds, digest rule, refusal `AgentFenceDenied`, and limits `MAX_FENCE_POLICIES`/`MAX_FENCE_RULES`/`MAX_FENCE_RANGES`/`MAX_FENCE_REQUEST_BYTES`.
 - Graph/wire contract types that keep base Gnosis node kinds (`Content`) distinct from capital-first ontology annotation types (`Block`, `Line`, `Declaration`, `Invocation`), and the D-07 `CompiledExport` result shape (`text`, `sha256`, `lineCount`, `revision`).
 - Provider port interfaces consumed by modules: `CodeStorePort`, `CodeGraphPort`, `ProjectFsPort`, `EmbeddingPort`, `AttributionPort`, `TestRunnerPort`, `ToolCatalogPort`, plus `ClockPort`, `IdPort`, `IdKind`/`IdSequence` including the `review` kind; every operation listed in canonical `providerPorts` is present on its port. `CodeStorePort.approveStagedBatch` is the sole staged-approval commit path (D-24); no review provider port is added to the canonical provider-port set.
 - Canonical reference loaders/types generated from `strata/canonical/*.json` (runtime copies are compile-time constants; docs generator is the prose view).
 
 ## 2. Consumes
 
-Only `strata/canonical/*.json` as the single source for refusal names, limits, AI tiers, tool names, layout ids, faults, and attack vectors. It consumes no sibling implementation.
+Only `strata/canonical/*.json` as the single source for refusal names, limits, AI tiers, tool names, layout ids, faults, attack vectors, and D-30 agent-fence schema/modes/derived scopes/digest rule (`contracts.agentFence`). It consumes no sibling implementation.
 
 ## 3. Public surface (planned types)
 
@@ -132,6 +133,7 @@ export interface PendingReview {
   createdAt: string                  // ISO-8601 UTC from ClockPort
   expiresAt: string                  // required; within MAX_PENDING_REVIEW_AGE_MS of createdAt
   status: PendingReviewStatus
+  fence?: AgentFenceReviewBinding // D-30 non-secret fence binding; required when staged under an active fence, absent for unfenced/human staging
 }
 export interface ReviewStageResult {
   status: 'review-required'
@@ -149,6 +151,7 @@ export interface ReviewStageRequest { // payload of canonical event emerald.revi
   expiresAt: string                  // required; <= createdAt + MAX_PENDING_REVIEW_AGE_MS
   correlationId: string
   requestId?: string
+  fence?: AgentFenceReviewBinding // D-30 non-secret fence binding; required for fenced agent staging, absent for unfenced/human staging
 }
 export interface ReviewStageSuccessReply { // payload of canonical event emerald.review.stageReply
   ok: true
@@ -297,7 +300,8 @@ export function validateId(kind: IdKind, value: unknown, ctx: CorrelationContext
 export function validateReviewId(value: unknown, ctx: CorrelationContext): Outcome<string>
 export function validateReviewTarget(value: unknown, ctx: CorrelationContext): Outcome<ReviewTarget>
 export function validateReviewStageResult(value: unknown, ctx: CorrelationContext): Outcome<ReviewStageResult>
-export function validateReviewStageRequest(value: unknown, ctx: CorrelationContext): Outcome<ReviewStageRequest>
+export function validatePendingReview(value: unknown, ctx: CorrelationContext, opts?: { expectedFence?: AgentFenceReviewBinding; requireFence?: boolean }): Outcome<PendingReview>
+export function validateReviewStageRequest(value: unknown, ctx: CorrelationContext, opts?: { expectedFence?: AgentFenceReviewBinding; requireFence?: boolean }): Outcome<ReviewStageRequest>
 export function validateReviewStageReply(value: unknown, ctx: CorrelationContext, expected?: { correlationId: string; requestId?: string }): Outcome<ReviewStageReply>
 export function validateReviewComment(value: unknown, ctx: CorrelationContext): Outcome<string | undefined>
 export function validateReviewFilter(value: unknown, ctx: CorrelationContext): Outcome<ReviewFilter>
@@ -306,6 +310,171 @@ export function requireReviewActionAuthority(caller: TrustedCallerContext, actio
 export function redactReviewCommentForLog(comment: string): string
 export function buildReviewAgentFeedback(input: { review: PendingReview; action: ReviewAction; comment?: string; at: string }): Outcome<ReviewAgentFeedback | null>
 export function buildReviewHighlights(targets: ReviewTarget[]): Outcome<ReviewHighlight[]>
+
+// ---- D-30 optional agent work fence (closed emerald-agent-fence/1 contract; canonical contracts.agentFence) ----
+export type AgentFenceSchema = 'emerald-agent-fence/1'
+export type AgentFenceReadMode = 'whole' | 'line-ranges' | 'declaration-signature' | 'deny'
+export type AgentFenceWriteMode = 'whole' | 'section-between-line-anchors' | 'deny'
+export type AgentFenceDerivedKind = 'fact' | 'derived-document' | 'test-run'
+export interface AgentFenceLineRange { startLine: number; endLine: number } // 1-based inclusive; within MAX_SOURCE_FILE_LINES; per-rule count <= MAX_FENCE_RANGES
+export interface AgentFenceLineAnchor { nodeId: string; textSha256: string } // canonical line-node id ^l:[1-9][0-9]{0,8}$; 64 lowercase hex SHA-256 of anchor line text
+export interface AgentFenceSection { start: AgentFenceLineAnchor; end: AgentFenceLineAnchor } // open interval strictly between distinct immutable anchors
+export interface AgentFenceDeclarationSelector { nodeId?: string; symbolId?: string; name?: string } // closed; at least one selector; every present field must match
+export type AgentFenceReadRule =
+  | { kind: 'whole' }
+  | { kind: 'line-ranges'; ranges: readonly AgentFenceLineRange[] }             // non-empty; <= MAX_FENCE_RANGES
+  | { kind: 'declaration-signature'; declarations: readonly AgentFenceDeclarationSelector[] } // non-empty; <= MAX_FENCE_RANGES
+  | { kind: 'deny' }
+export type AgentFenceWriteRule =
+  | { kind: 'whole' }
+  | { kind: 'section-between-line-anchors'; sections: readonly AgentFenceSection[] } // non-empty; <= MAX_FENCE_RANGES
+  | { kind: 'deny' }
+export interface AgentFenceDerivedRule {
+  kind: AgentFenceDerivedKind
+  read: 'allow' | 'deny'
+  write: 'allow' | 'deny'
+  factKeyPrefix?: string        // kind='fact' only
+  documentType?: string         // kind='derived-document' only; canonical documentTypes
+  profileIds?: readonly string[] // kind='test-run' only (allowlisted execution profiles)
+}
+export interface AgentFenceFileRule {
+  projectId: string
+  paths?: readonly string[]        // exact canonical project-relative paths
+  pathPrefixes?: readonly string[] // segment-safe directory prefixes (no trailing slash)
+  excludePaths?: readonly string[] // segment-safe exact-or-descendant exclusions applied after includes
+  read: AgentFenceReadRule
+  write: AgentFenceWriteRule
+}
+export interface AgentFenceIdentityMatch { // trusted selectors only; agent foundation roles are empty and no role selector exists
+  principalIds?: readonly string[] // trusted foundation principal ids (sub/actorId)
+  modules?: readonly string[]
+  tools?: readonly string[]
+  origins?: readonly ChangeOrigin[]
+  transports?: readonly string[]   // trusted origin axis: stdio|http|window
+}
+export interface AgentFencePolicy {
+  policyId: string
+  policyVersion: number            // positive integer
+  scopeKind: 'blanket' | 'principal'
+  match: AgentFenceIdentityMatch   // blanket: empty {}; principal: non-empty principalIds plus optional selectors
+  defaultAction: 'deny'
+  files: readonly AgentFenceFileRule[]
+  derived?: readonly AgentFenceDerivedRule[]
+  requestsAllowed?: boolean        // explicit opt-in required for a request envelope while this policy applies; absent=false
+}
+export interface AgentFencePolicySnapshot {
+  schema: AgentFenceSchema
+  requireFenceForAgents: boolean
+  policies: readonly AgentFencePolicy[] // <= MAX_FENCE_POLICIES; unique policyId; digest sorts by scopeKind then policyId
+  policyDigest: string             // 64 lowercase hex; sha256_hex(UTF8(canonicalJson({schema,requireFenceForAgents,policies}))) excluding approvedBy/approvedAt
+  approvedBy: string
+  approvedAt: string               // ISO-8601 UTC
+}
+export interface AgentFenceRequestEnvelope { // constraints only, never authority; narrowing intersection only
+  schema: AgentFenceSchema
+  files: readonly AgentFenceFileRule[] // same closed file-rule shape; <= MAX_FENCE_RULES total rules
+  derived?: readonly AgentFenceDerivedRule[]
+  requestId?: string
+  // closed: no policyId/scopeKind/match/defaultAction/requestsAllowed/approvedBy/approvedAt/principalIds/roles/authority keys
+}
+export interface AgentFenceIdentity { // trusted invocation identity supplied by mcp-contract resolver, never business args
+  readonly principalId: string
+  readonly kind: 'human' | 'agent'
+  readonly roles: readonly string[] // agent roles must be empty; human roles subset admin|user|guest
+  readonly module?: string
+  readonly tool: string
+  readonly origin: ChangeOrigin
+  readonly transport: string
+}
+export interface AgentFenceContext { // immutable resolved metadata frozen on ToolGate/ToolContext; inactive default when no policy
+  readonly active: boolean
+  readonly strict: boolean
+  readonly policyId?: string        // primary applicable operator policy (principal over blanket, else sorted first)
+  readonly policyVersion?: number
+  readonly policyDigest?: string    // snapshot digest when an operator snapshot exists
+  readonly principalId?: string     // trusted agent principal id when active
+  readonly requestScoped: boolean
+  readonly requestDigest?: string   // sha256 over closed envelope constraints when requestScoped
+  readonly policies: readonly AgentFencePolicy[] // applicable operator policy layers (frozen copies); [] when inactive/request-only
+  readonly envelope?: AgentFenceRequestEnvelope // frozen copy; present iff requestScoped
+}
+export interface AgentFenceResolveInput {
+  readonly handle: InvocationHandle
+  readonly tool: string
+  readonly uiAction?: string
+  readonly origin: ChangeOrigin
+  readonly snapshot: AgentFencePolicySnapshot | null // operator-approved snapshot; null when absent
+  readonly requestEnvelope?: unknown                  // untrusted closed envelope candidate; validated by resolveFence
+  readonly rawRequestBytes?: number                   // pre-parse raw envelope byte length; checked against MAX_FENCE_REQUEST_BYTES
+  readonly correlationId: string
+  readonly requestId?: string
+}
+export interface AgentFenceAnchorResolution {
+  readonly status: 'resolved' | 'missing' | 'ambiguous' | 'mismatch' | 'stale'
+  readonly order?: number          // base-graph line order when resolved; never derived from nodeId
+}
+export interface AgentFenceAnchorResolver {
+  resolveAnchor(anchor: AgentFenceLineAnchor): AgentFenceAnchorResolution
+}
+export interface AgentFenceDeclarationTarget { nodeId?: string; symbolId?: string; name?: string }
+export interface AgentFenceDerivedQuery {
+  kind: AgentFenceDerivedKind
+  access: 'read' | 'write'
+  factKey?: string
+  documentType?: string
+  profileId?: string
+}
+export type AgentFenceFileScopeDecision =
+  | { readonly active: false }
+  | { readonly active: true; readonly read: AgentFenceReadRule; readonly write: AgentFenceWriteRule }
+export interface AgentFenceDerivedDecision { readonly active: boolean; readonly allowed: boolean }
+export interface AgentFenceReviewBinding { // non-secret metadata on ReviewStageRequest/PendingReview; never file rules/paths/source
+  active: boolean
+  policyId?: string
+  policyVersion?: number
+  policyDigest?: string
+  principalId?: string
+  requestScoped: boolean
+  requestDigest?: string           // 64 lowercase hex when requestScoped true; absent otherwise
+}
+export const AGENT_FENCE_RESERVED_ARG_KEYS: readonly string[]
+  // ['fence','agentFence','requestFence','fencePolicy','fencePolicies','fencePolicySnapshot','policy','policies','policyDigest','scope','scopes','readScope','writeScope','derivedScope']
+export function validateAgentFencePolicySnapshot(value: unknown, ctx: CorrelationContext): Outcome<AgentFencePolicySnapshot>
+export function validateAgentFencePolicy(value: unknown, ctx: CorrelationContext): Outcome<AgentFencePolicy>
+export function validateAgentFenceRequestEnvelope(value: unknown, ctx: CorrelationContext, opts?: { rawByteLength?: number }): Outcome<AgentFenceRequestEnvelope>
+export function validateAgentFenceContext(value: unknown, ctx: CorrelationContext): Outcome<AgentFenceContext>
+export function validateAgentFenceIdentity(value: unknown, ctx: CorrelationContext): Outcome<AgentFenceIdentity>
+export function validateAgentFenceReviewBinding(value: unknown, ctx: CorrelationContext): Outcome<AgentFenceReviewBinding>
+export function computeAgentFenceSnapshotDigest(snapshot: Pick<AgentFencePolicySnapshot, 'schema' | 'requireFenceForAgents' | 'policies'>, ctx: CorrelationContext): Outcome<string>
+export function computeAgentFenceRequestDigest(envelope: Pick<AgentFenceRequestEnvelope, 'schema' | 'files' | 'derived'>, ctx: CorrelationContext): Outcome<string>
+export function matchesAgentFencePolicy(policy: AgentFencePolicy, identity: AgentFenceIdentity, ctx: CorrelationContext): Outcome<boolean>
+export function resolveAgentFenceContext(input: {
+  snapshot: AgentFencePolicySnapshot | null
+  identity: AgentFenceIdentity
+  tool: string
+  origin: ChangeOrigin
+  requestEnvelope?: unknown
+  rawRequestBytes?: number
+}, ctx: CorrelationContext): Outcome<AgentFenceContext>
+export function validateAgentFenceEnvelopeNarrowing(envelope: AgentFenceRequestEnvelope, policies: readonly AgentFencePolicy[], ctx: CorrelationContext, anchorResolver?: AgentFenceAnchorResolver): Outcome<true>
+export function agentFenceFileRuleMatches(rule: AgentFenceFileRule, target: { projectId: string; path: string }, ctx: CorrelationContext): Outcome<boolean>
+export function isAgentFenceProjectPathWithin(path: string, prefix: string): boolean
+export function evaluateAgentFenceFileScope(context: AgentFenceContext, target: { projectId: string; path: string }, ctx: CorrelationContext): Outcome<AgentFenceFileScopeDecision>
+export function intersectAgentFenceReadRules(a: AgentFenceReadRule, b: AgentFenceReadRule): AgentFenceReadRule
+export function isAgentFenceReadScopeSubset(requested: AgentFenceReadRule, granted: AgentFenceReadRule, opts?: { declarationSpan?: (selector: AgentFenceDeclarationSelector) => readonly AgentFenceLineRange[] | null }): boolean
+export function isAgentFenceLineAllowed(read: AgentFenceReadRule, line: number): boolean
+export function isAgentFenceLineRangeCovered(range: AgentFenceLineRange, granted: AgentFenceReadRule): boolean
+export function agentFenceDeclarationMatches(selector: AgentFenceDeclarationSelector, target: AgentFenceDeclarationTarget): boolean
+export function intersectAgentFenceWriteRules(a: AgentFenceWriteRule, b: AgentFenceWriteRule, anchorResolver?: AgentFenceAnchorResolver): AgentFenceWriteRule
+export function isAgentFenceWriteScopeSubset(requested: AgentFenceWriteRule, granted: AgentFenceWriteRule, anchorResolver?: AgentFenceAnchorResolver): boolean
+export function isAgentFenceSectionEqual(a: AgentFenceSection, b: AgentFenceSection): boolean
+export function isAgentFenceSectionWithin(inner: AgentFenceSection, outer: AgentFenceSection, anchorResolver?: AgentFenceAnchorResolver): boolean
+export function evaluateAgentFenceDerivedScope(context: AgentFenceContext, query: AgentFenceDerivedQuery, ctx: CorrelationContext): Outcome<AgentFenceDerivedDecision>
+export function evaluateAgentFenceDerivedScope(context: AgentFenceContext, input: { profileId: string; closureFiles: readonly { projectId: string; path: string }[] }, ctx: CorrelationContext): Outcome<AgentFenceDerivedDecision>
+export function toAgentFenceReviewBinding(context: AgentFenceContext): AgentFenceReviewBinding
+export function agentFenceReviewBindingsEqual(a: AgentFenceReviewBinding, b: AgentFenceReviewBinding): boolean
+export function isAgentFenceReviewBindingCurrent(binding: AgentFenceReviewBinding, current: AgentFenceContext): boolean
+export function requireAgentFenceReviewCurrent(binding: AgentFenceReviewBinding, current: AgentFenceContext, ctx: CorrelationContext): Outcome<true> // ConflictError on narrowing/revocation/digest change
 
 export interface TransportContext {
   principal: string                 // authenticated principal from foundation/mcp gate
@@ -369,6 +538,7 @@ export interface ToolInvocation {
   origin: ChangeOrigin                      // supplied by transport/gate lineage, never inside args
   correlationId?: string                    // supplied by transport/gate, never inside args
   requestId?: string
+  requestFence?: AgentFenceRequestEnvelope  // D-30 optional trusted wrapper/internal-adapter envelope only; never business args; validated by resolveFence
 }
 
 export type GraphNodeKind = 'File' | 'Block' | 'Line' | 'Declaration' | 'Invocation'
@@ -392,6 +562,7 @@ export interface CodeStorePort {
   listProjects(input: { correlationId: string }): Promise<Outcome<ProjectSummary[]>>
   listFiles(input: ListFilesInput): Promise<Outcome<FileSummary[]>>
   getFileDocument(input: GetFileInput): Promise<Outcome<FileDocumentView>>
+  getFencedFileDocument?(input: GetFileInput): Promise<Outcome<FencedProjectionView>> // D-30 fenced projection read (optional implementation; fail closed if absent)
   getFileDocuments(input: { documentIds: string[]; correlationId: string }): Promise<Outcome<FileDocumentView[]>>
   readDocumentNode(input: { documentId: string; nodeId?: string; correlationId: string }): Promise<Outcome<DocumentNodeView>>
   createSourceDocument(input: CreateSourceDocumentInput): Promise<Outcome<{ documentId: string; revision: number; status: 'created' | 'reconciled' }>>
@@ -436,6 +607,7 @@ export interface ToolContext {
   readonly sessionId?: string
   readonly origin: ChangeOrigin     // trusted transport/lineage; never from business args
   readonly review: ReviewGateMetadata
+  readonly fence: AgentFenceContext // D-30 required resolved immutable fence context; inactive default when no policy
   readonly correlationId: string
   readonly requestId?: string
   readonly tool: string
@@ -462,12 +634,14 @@ export interface ToolGate {
   readonly sessionId?: string
   readonly origin: ChangeOrigin     // trusted transport/lineage; never from business args
   readonly review: ReviewGateMetadata
+  readonly fence: AgentFenceContext // D-30 required resolved immutable fence context; inactive default when no policy
   readonly correlationId: string
   readonly requestId?: string
   readonly normalizedArgs: Readonly<Record<string, unknown>>
 }
 export interface PrincipalResolver {
   resolve(handle: InvocationHandle, ctx: { tool: string; uiAction?: string }): Outcome<unknown>
+  resolveFence?(input: AgentFenceResolveInput): Outcome<AgentFenceContext> // D-30 optional seam; mcp-contract owns concrete resolver; no new provider port (D-05 unchanged)
 }
 export interface ToolCatalogPort {
   declare(input: ModuleToolDeclaration): Outcome<DeclaredModule>
@@ -526,6 +700,12 @@ export interface ProjectFsPort {
 - **INV-SC-18:** `ReviewFilter` is closed and AND-combined over canonical fields (`agent`, `tool`, `subdirectory`, `origin`, `targetDocument`, `status`, `timeRange`, `metadataSearch`) with `origin: ChangeOrigin` including `human`, and canonical layout filter nodes/chips (including `targetDocument`, `timeRange`, `chips`); metadata search uses the canonical allow-list (`reviewId`, `origin`, `agent`, `tool`, `documentId`, `path`, `status`, `createdAt`) and never source text. `ReviewBulkSnapshot` `{filter, reviewIdSnapshot, expectedCount}` requires unique valid reviewIds, `expectedCount === reviewIdSnapshot.length`, and at most `MAX_PENDING_REVIEWS`; bulk actions apply only to that snapshot (hidden items never included), process in deterministic order `projectId asc, reviewId asc` within project-grouped atomic batches, refuse `ConflictError` without mutation if the matching set changed, and are disabled when zero items match.
 - **INV-SC-19:** D-23 staging has no provider port and no sibling import/call: `ReviewStageRequest`/`ReviewStageReply` are closed, validated, bounded payloads of canonical events `emerald.review.stageRequest`/`emerald.review.stageReply`; `editor-ui` is the sole review store owner (`PendingReview`, `reviewId` minting, limits, expiry/tombstone, `emerald.review.staged` emission); a reply is correlated by `correlationId`/`requestId` to its request, success carries `reviewId`/`expiresAt`/`highlights`/`targets`, refusal carries canonical `Refusal`, and staging never mutates authority.
 - **INV-SC-20:** D-24 `editor-ui` review action handler is the sole staged-review approver and commits only through `CodeStorePort.approveStagedBatch` (revalidating base revisions/graph hashes atomically); `refactor-cascade` registers no committer and preview tokens are consumed at staging. Review-approval conflict/stale returns canonical `ConflictError` and marks the review `stale` tombstone with zero authority mutation; direct non-review `emerald.refactor.apply` retains `CascadePlanStale`.
+- **INV-SC-21:** D-30 agent-fence contracts are closed `emerald-agent-fence/1` objects aligned to canonical `contracts.json.agentFence.policySchema`: `AgentFencePolicySnapshot`, `AgentFencePolicy`, `AgentFenceIdentityMatch` (trusted `principalIds`/`modules`/`tools`/`origins`/`transports`; no role selector, agent roles empty), `AgentFenceFileRule`, `AgentFenceReadRule`/`AgentFenceReadMode` (`whole|line-ranges|declaration-signature|deny`), `AgentFenceWriteRule`/`AgentFenceWriteMode` (`whole|section-between-line-anchors|deny`), `AgentFenceLineRange`, `AgentFenceLineAnchor {nodeId,textSha256}`, `AgentFenceSection` (open interval strictly between immutable anchors), `AgentFenceDeclarationSelector`, `AgentFenceDerivedRule` (`fact|derived-document`), and `AgentFenceRequestEnvelope`. Validation uses only canonical refusal names, `validateProjectPath`, canonical JSON, and canonical limits `MAX_FENCE_POLICIES`/`MAX_FENCE_RULES`/`MAX_FENCE_RANGES`/`MAX_FENCE_REQUEST_BYTES` (plus existing `MAX_SOURCE_FILE_LINES`); no new refusal, limit, tool, event, or provider-port name is introduced.
+- **INV-SC-22:** D-30 fence identity/authority resolves only from the trusted invocation handle/`PrincipalResolver.resolveFence` seam, operator-approved snapshot, and closed request envelope; it is never read from business args or renderer state. Human callers and human window-admin D-20 review actions are always unfenced (`active:false`). Agent fences require a distinct trusted agent principal with empty foundation roles; if fencing is enabled and no trusted agent identity exists, resolution fails closed `AgentFenceDenied` rather than inheriting a human session. Absent policy leaves agents unfenced unless `requireFenceForAgents` is true; strict mode with no matching operator policy fails closed `AgentFenceDenied`; malformed/unknown schema is `SchemaMismatch`, malformed shape/bounds are input refusals, digest/approval mismatch is `ApprovalRequired`, and every malformed/digest-mismatched policy fails closed rather than being ignored. Snapshot digest is `sha256_hex(UTF8(canonicalJsonString({schema,requireFenceForAgents,policies})))` over policies sorted by `scopeKind` then `policyId`, excluding `approvedBy`/`approvedAt`/`policyDigest`; request digest hashes closed envelope constraints only (excluding `requestId`).
+- **INV-SC-23:** D-30 effective fence is the intersection of every applicable blanket policy, matching per-principal policy, and request-scoped envelope with default-deny inside any applied fence. A request envelope contains constraints only (closed shape; no principal/authority/approval/match/policy keys), is bounded by `MAX_FENCE_REQUEST_BYTES` UTF-8 bytes of canonical JSON (and pre-parse `rawRequestBytes` when supplied), and may only narrow: any file/derived/read/write/section scope not already granted by every applicable operator policy layer refuses `AgentFenceDenied`; an envelope while an applicable policy has `requestsAllowed` absent/false refuses `AgentFenceDenied`; widening attempts never silently grant. Ordinary business args carrying any `AGENT_FENCE_RESERVED_ARG_KEYS` key (`fence`, `agentFence`, `requestFence`, `fencePolicy`, `fencePolicies`, `fencePolicySnapshot`, `policy`, `policies`, `policyDigest`, `scope`, `scopes`, `readScope`, `writeScope`, `derivedScope`) are refused `UnknownField`; only the trusted wrapper/internal-tool adapter carries the closed envelope. `AgentFenceContext` is resolved once and frozen on `ToolGate`/`ToolContext` with an inactive default (`active:false`, `policies:[]`, `requestScoped:false`); pre-handler refusal makes zero handler/provider/store calls.
+- **INV-SC-24:** D-30 path matching is project-relative, segment-safe, and canonical: `paths` match exact paths; `pathPrefixes` match the path equal to the prefix or beginning with `prefix + '/'` (never a partial path segment); `excludePaths` remove exact paths or descendants on a segment boundary after includes; malformed paths are `PathInvalid`; no wildcard/glob expansion exists; every applied layer defaults to `deny` when no rule matches or an exclusion matches. Read modes: `whole` permits all lines; `line-ranges` uses 1-based inclusive ranges within `MAX_SOURCE_FILE_LINES`; `declaration-signature` matches closed selectors (`nodeId?`/`symbolId?`/`name?`, at least one, deterministic unique resolution; ambiguous/unsupported fails closed in the owning projection helper); mixed `line-ranges`∩`declaration-signature` intersection is `deny` unless a trusted declaration-span resolver proves containment; `deny` always wins. Write modes: `whole`; `section-between-line-anchors` uses `AgentFenceSection {start,end}` anchors with canonical line-node ids `^l:[1-9][0-9]{0,8}$` and 64-lowercase-hex `textSha256`, open interval strictly between distinct anchors, anchors immutable; section containment requires anchor-identical equality unless a trusted `AgentFenceAnchorResolver` resolves both anchor pairs with `status:'resolved'` and strict order, otherwise fail closed with no numeric line fallback; missing/ambiguous/deleted/reordered/wrong-kind anchors are refused by the owning handler as `AgentFenceDenied`, and stale anchor `textSha256`/base revision/hash as `ConflictError`, both with zero mutation; section fences never authorize new-file creation/import and whole-file write requires explicit `whole` grant. Derived scopes (`fact`/`derived-document`/`test-run`) are default-deny and require explicit matching allow across every applied layer; `test-run` requires test-run write/execute allow with allowlisted `profileIds` and `whole` read coverage of every closure file.
+- **INV-SC-25:** D-30 review binding is a closed non-secret `AgentFenceReviewBinding` (`active`, `policyId?`, `policyVersion?`, `policyDigest?`, `principalId?`, `requestScoped`, `requestDigest?` when `requestScoped`; never file rules/paths/source/envelope/approval metadata) carried optionally on `ReviewStageRequest` and `PendingReview` for backward-compatible unfenced/human staging and required when the gate/handler reports an active fence (`MissingField` if absent; forged/mismatched binding `InvalidArgument`). `editor-ui` revalidates the binding against current resolved policy at staging and approval; narrowing, revocation, or any digest/policy/principal/request change makes the review `stale` via `ConflictError` with zero authority mutation (`requireAgentFenceReviewCurrent`). Human window-admin D-20 approval remains unfenced and unchanged, can commit only within the staged/current fence, and can never widen it.
+- **INV-SC-26:** D-30 fence refusals emit one structured redacted log record at the owning boundary (`AgentFenceDenied` at `warn`; malformed-policy/scope refusals use their canonical metadata; `ApprovalRequired`/`SchemaMismatch`/input refusals as mapped) with `correlationId`/`requestId`, trusted actor principal id (never token), bounded opaque policy id/digest subjects where applicable, and generic detail; logs/refusals never include source text, excluded paths/sections/anchors/ranges, raw host paths, policy body, tokens/capability material, or stack traces. `AGENT_FENCE_RESERVED_ARG_KEYS` in business args are `UnknownField`, and no fence evaluation mutates input or state.
 
 ## 5. Integration rules
 
@@ -543,16 +723,24 @@ export interface ProjectFsPort {
 - D-20 review action authority is checked at the tool gate with `requireReviewActionAuthority`; refusal logs use canonical `SessionRequired`/`NotAuthorized` at `warn` and never mutate review or authority state. This is the narrow human-review exception to D-06 parity.
 - Review comment boundary: the event/log copy is always redacted and bounded to `MAX_LOG_DETAIL_CHARS`; agent feedback is a separate bounded-intact copy (<= `MAX_REVIEW_COMMENT_CHARS`) and must not be sourced from a redacted log record.
 - Review stage transport events `emerald.review.stageRequest`/`emerald.review.stageReply` are metadata/bounded-candidate envelopes only: no source text (except bounded candidate graph payloads on the private bus), no secrets/tokens/capabilities, no raw host paths; malformed payloads or correlation mismatch are refused without staging or authority mutation.
+- D-30 fence enforcement ownership: shared contracts owns the closed types, validators, digests, intersection/narrowing evaluator, and pure path/range/section/signature/derived/test-run predicates only. `mcp-contract` resolves/freezes immutable `AgentFenceContext` from the trusted handle/operator snapshot/request envelope via `PrincipalResolver.resolveFence` (concrete implementation; no new provider port, D-05 unchanged), checks identity/tool/envelope before handler and refuses pre-handler with zero handler/provider/store calls; module handlers enforce read projections, edit/section/derived/test-run scopes, and log once; `gnosis-store` bridge authoritatively re-enforces operator blanket/per-principal policies on every route from authenticated claims (`sub`/`kind`/`module`), with request-scoped narrowing enforced at the gate/handlers and bound into staged review; `code-graph` owns stable line-node anchor reconciliation and declaration-signature/read-projection helpers. Operator policy is written only by human window-admin settings panel/IPC, never MCP/agent/module; human UI and D-20 review actions stay unfenced and cannot widen an agent fence. Fence policy bodies, excluded paths, source text, and capability material never enter logs, review bus payloads, or renders.
 
 ## 6. Dependencies and consumers
 
 Consumes nothing but canonical JSON. Consumed by every other subdivision. No dependency cycles.
 
+
+- `CodeStorePort.getFencedFileDocument(input: GetFileInput): Promise<Outcome<FencedProjectionView>>` (optional D-30 fenced projection read; bridge authoritative, fail closed if unsupported).
+
+
+- **D-30 effective digest and review scope (coordinator reconciliation):** `AgentFenceContext.fenceDigest` is `sha256_hex(UTF8(canonicalJsonString({policyDigest, requestDigest: requestDigest ?? null})))` and partitions caches; `ReviewStageRequest`/`PendingReview` carry `fence?: AgentFenceReviewBinding` plus `fenceScope?: AgentFenceScopeSnapshot` (closed `{files,derived}` effective rules; both required iff active fence, absent for unfenced/human); reply carries no fence binding. Editor-ui validates binding/scope against a trusted current-policy provider for the acting-agent principal and revalidates approval; missing binding `MissingField`, malformed/forged/mismatched binding `InvalidArgument`, candidate outside scope `AgentFenceDenied`, policy narrowing/revocation/digest change `ConflictError`.
+- **D-30 projection and query rule (coordinator reconciliation):** `FencedProjectionView` is the shared closed projection shape (`projection:'fenced-graph-projection'`, nonAuthoritative, sourceSchema, file, mode, lines, fragments, tokens, declarations, fenceDigest/projectionHash) exported by shared-contracts and returned by optional `CodeStorePort.getFencedFileDocument`; code-graph's `FencedGraphProjection` aliases it. Baseline adds no scoped query predicate to `CodeStorePort.query`: subset-fenced semantic search refuses `AgentFenceDenied` before store/provider; whole-project readable fences may use existing query.
+
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
 - **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
-- **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
+- **Census:** 58 refusals, 51 limits, 21 global vectors, 13 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
 - **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.

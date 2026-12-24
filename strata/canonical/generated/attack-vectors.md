@@ -22,6 +22,9 @@ Source: `strata/canonical/attack-vectors.json`.
 | `AV-16` | Nondeterministic or mismatched export | `code-graph` |
 | `AV-17` | Stale pending decision or contract drift | `shared-contracts` |
 | `AV-18` | UI direct-write bypass of the code graph | `editor-ui` |
+| `AV-19` | Agent work fence bypass, scope widening, or alternate-tool escape | `mcp-contract` |
+| `AV-20` | Fenced read projection, cache, review, or log leaks excluded source | `editor-ui` |
+| `AV-21` | Line-node anchor tampering or stale anchor widens a fenced section | `code-graph` |
 
 | Battery | Title |
 | --- | --- |
@@ -37,3 +40,4 @@ Source: `strata/canonical/attack-vectors.json`.
 | `ATK-E2E-10` | UI and MCP handler parity |
 | `ATK-E2E-11` | Foundation preflight and Gnosis auth handshake |
 | `ATK-E2E-12` | Deterministic export byte oracle and canonical gate evidence |
+| `ATK-E2E-13` | Agent work fence confinement, anchor stability, alternate-tool denial, and review widening |

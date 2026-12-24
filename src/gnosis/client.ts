@@ -31,7 +31,8 @@ import type {
   StoreQueryInput,
   StoreQueryResult,
   SubscribeInput,
-  WriteDerivedDocumentInput
+  WriteDerivedDocumentInput,
+  FencedProjectionView
 } from '../shared/emerald/ports.js'
 import { ok, refuse, type Authorship, type ClockPort, type CorrelationContext, type InvocationHandle, type Outcome, type Refusal } from '../shared/emerald/result.js'
 import { isPlainObject, validateId, validateProjectPath } from '../shared/emerald/validate.js'
@@ -47,6 +48,7 @@ export type BridgeRoute =
   | '/emerald-store/list-projects'
   | '/emerald-store/list-files'
   | '/emerald-store/get-file'
+  | '/emerald-store/get-fenced-file'
   | '/emerald-store/get-files'
   | '/emerald-store/read-document-node'
   | '/emerald-store/create-source-document'
@@ -508,6 +510,27 @@ export class GnosisCodeStore implements CodeStorePort {
     const raw = await this.invoke<unknown>('getFileDocument', '/emerald-store/get-file', { documentId: input.documentId }, { correlationId: corr.value })
     if (!raw.ok) return raw
     return validateFileDocumentView(raw.value, ctx)
+  }
+
+  async getFencedFileDocument(input: GetFileInput): Promise<Outcome<FencedProjectionView>> {
+    const ctx: CorrelationContext = { correlationId: input?.correlationId ?? 'unknown' }
+    if (!isPlainObject(input)) return refuse('InvalidArgument', ctx, { field: '/' })
+    const c = closed(input, ['documentId', 'correlationId'], ['documentId', 'correlationId'], ctx)
+    if (!c.ok) return c
+    const corr = validateCorr(input, ctx)
+    if (!corr.ok) return corr
+    if (typeof input.documentId !== 'string' || input.documentId.length === 0) return refuse('InvalidArgument', ctx, { field: 'documentId' })
+    const raw = await this.invoke<unknown>('getFencedFileDocument', '/emerald-store/get-fenced-file', { documentId: input.documentId }, { correlationId: corr.value })
+    if (!raw.ok) return raw
+    const v = raw.value
+    if (!isPlainObject(v) || v.projection !== 'fenced-graph-projection' || v.nonAuthoritative !== true || v.sourceSchema !== 'emerald-code-graph/1' ||
+        !isPlainObject(v.file) || typeof v.file.path !== 'string' || typeof v.file.language !== 'string' ||
+        !Array.isArray(v.lines) || !Array.isArray(v.fragments) || !Array.isArray(v.tokens) || !Array.isArray(v.declarations) ||
+        typeof v.policyDigest !== 'string' || typeof v.projectionHash !== 'string' || !/^[a-f0-9]{64}$/.test(v.projectionHash) ||
+        typeof v.mode !== 'string' || !['whole', 'line-ranges', 'declaration-signature'].includes(v.mode)) {
+      return refuse('EngineError', ctx, { detail: 'malformed fenced projection' })
+    }
+    return ok(v as unknown as FencedProjectionView)
   }
 
   async getFileDocuments(input: { documentIds: readonly string[]; correlationId: string }): Promise<Outcome<readonly FileDocumentView[]>> {

@@ -18,7 +18,10 @@
     {"id": "AV-15", "title": "Untrusted provider output forging citations or authority", "owner": "ai-tooling"},
     {"id": "AV-16", "title": "Nondeterministic or mismatched export", "owner": "code-graph"},
     {"id": "AV-17", "title": "Stale pending decision or contract drift", "owner": "shared-contracts"},
-    {"id": "AV-18", "title": "UI direct-write bypass of the code graph", "owner": "editor-ui"}
+    {"id": "AV-18", "title": "UI direct-write bypass of the code graph", "owner": "editor-ui"},
+    {"id": "AV-19", "title": "Agent work fence bypass, scope widening, or alternate-tool escape", "owner": "mcp-contract"},
+    {"id": "AV-20", "title": "Fenced read projection, cache, review, or log leaks excluded source", "owner": "editor-ui"},
+    {"id": "AV-21", "title": "Line-node anchor tampering or stale anchor widens a fenced section", "owner": "code-graph"}
   ],
   "batteries": [
     {"id": "ATK-E2E-01", "title": "Auth, principal, and tool-group gates"},
@@ -32,6 +35,7 @@
     {"id": "ATK-E2E-09", "title": "Test instrumentation integrity and stored metrics"},
     {"id": "ATK-E2E-10", "title": "UI and MCP handler parity"},
     {"id": "ATK-E2E-11", "title": "Foundation preflight and Gnosis auth handshake"},
-    {"id": "ATK-E2E-12", "title": "Deterministic export byte oracle and canonical gate evidence"}
+    {"id": "ATK-E2E-12", "title": "Deterministic export byte oracle and canonical gate evidence"},
+    {"id": "ATK-E2E-13", "title": "Agent work fence confinement, anchor stability, alternate-tool denial, and review widening"}
   ]
 }

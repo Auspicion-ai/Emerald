@@ -633,17 +633,47 @@ function parseSource(input: ParserAdapterInput, deps: { clock: { now(): string }
     // Recompute lineBlock IDs from block nodes (same parent as raw logic)
     const oldLines = prev ? [...prev.lines] : []
     const usedOldLineIds = new Set<string>()
-    const oldLineByText = new Map<string, typeof oldLines>()
-    for (const l of oldLines) {
-      const list = oldLineByText.get(l.text) ?? []
-      list.push(l)
-      oldLineByText.set(l.text, list)
-    }
     const lineIds: string[] = []
     const lineReuse: (string | undefined)[] = new Array(lines.length).fill(undefined)
-    for (let i = 0; i < lines.length; i += 1) {
-      const candidate = oldLines.find((l) => !usedOldLineIds.has(l.id) && l.line === i + 1 && l.text === lines[i]!)
-      if (candidate) { usedOldLineIds.add(candidate.id); lineReuse[i] = candidate.id }
+    // D-30 insertion-stable line identity: order-preserving exact-text alignment.
+    // Unchanged lines keep their previous node IDs across insertions/deletions;
+    // ambiguous duplicate matches are resolved deterministically (earliest order).
+    const oldText = oldLines.map((l) => l.text)
+    const newText = lines
+    if (oldLines.length > 0 && lines.length > 0) {
+      if (oldLines.length * lines.length <= 1_000_000) {
+        const n = oldLines.length, m = lines.length
+        const dp = new Uint32Array((n + 1) * (m + 1))
+        const at = (i: number, j: number): number => i * (m + 1) + j
+        for (let i = n - 1; i >= 0; i -= 1) {
+          for (let j = m - 1; j >= 0; j -= 1) {
+            const diag = dp[at(i + 1, j + 1)]!, down = dp[at(i + 1, j)]!, right = dp[at(i, j + 1)]!
+            dp[at(i, j)] = oldText[i] === newText[j] ? diag + 1 : Math.max(down, right)
+          }
+        }
+        let i = 0, j = 0
+        while (i < n && j < m) {
+          if (oldText[i] === newText[j]) {
+            lineReuse[j] = oldLines[i]!.id
+            usedOldLineIds.add(oldLines[i]!.id)
+            i += 1; j += 1
+          } else if (dp[at(i + 1, j)]! >= dp[at(i, j + 1)]!) i += 1
+          else j += 1
+        }
+      } else {
+        // Bounded greedy fallback for huge files: earliest unused matching old line.
+        let oldCursor = 0
+        for (let j = 0; j < lines.length; j += 1) {
+          for (let i = oldCursor; i < oldLines.length; i += 1) {
+            if (!usedOldLineIds.has(oldLines[i]!.id) && oldLines[i]!.text === lines[j]) {
+              lineReuse[j] = oldLines[i]!.id
+              usedOldLineIds.add(oldLines[i]!.id)
+              oldCursor = i + 1
+              break
+            }
+          }
+        }
+      }
     }
     const lineNodes: LineNode[] = []
     for (let i = 0; i < lines.length; i += 1) {

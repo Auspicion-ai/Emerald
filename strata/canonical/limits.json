@@ -282,6 +282,30 @@
       "value": 10000,
       "unit": "entries",
       "appliesTo": "bridge jti replay cache (fail-closed overflow)"
+    },
+    {
+      "key": "MAX_FENCE_POLICIES",
+      "value": 64,
+      "unit": "policies",
+      "appliesTo": "one operator agent-fence snapshot"
+    },
+    {
+      "key": "MAX_FENCE_RULES",
+      "value": 64,
+      "unit": "rules",
+      "appliesTo": "file/derived scope rules per fence policy"
+    },
+    {
+      "key": "MAX_FENCE_RANGES",
+      "value": 128,
+      "unit": "ranges/anchors",
+      "appliesTo": "line ranges, line-node anchor pairs, and declaration selectors per fence rule"
+    },
+    {
+      "key": "MAX_FENCE_REQUEST_BYTES",
+      "value": 65536,
+      "unit": "bytes",
+      "appliesTo": "one request-scoped agent fence envelope"
     }
   ]
 }

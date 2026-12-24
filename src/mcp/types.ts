@@ -3,6 +3,8 @@ import type { LogSink } from '../shared/emerald/log.js'
 import type { AiTier } from '../shared/emerald/ai-tier.js'
 import type { ClosedSchema } from '../shared/emerald/validate.js'
 import type { ReviewActingAgent } from '../shared/emerald/review.js'
+import type { AgentFenceContext, AgentFencePolicySnapshot, AgentFenceRequestEnvelope } from '../shared/emerald/agent-fence.js'
+export type { AgentFenceContext, AgentFencePolicySnapshot, AgentFenceRequestEnvelope } from '../shared/emerald/agent-fence.js'
 
 export type { ChangeOrigin, InvocationHandle, ServiceRequestOptions } from '../shared/emerald/result.js'
 export type {
@@ -60,6 +62,7 @@ export interface Principal {
 
 export interface PrincipalResolver {
   resolve(handle: InvocationHandle, ctx: { tool: string; uiAction?: string }): Outcome<Principal>
+  resolveFence?(input: { handle: InvocationHandle; tool: string; origin: ChangeOrigin; snapshot: AgentFencePolicySnapshot | null; requestEnvelope?: unknown; rawRequestBytes?: number }): Outcome<AgentFenceContext>
   /** Optional trusted proposal-lineage seam for LLM-origin invocations. */
   trustedLlmLineage?(handle: InvocationHandle, ctx: { tool: string; uiAction?: string }): boolean | Outcome<boolean>
 }
@@ -126,6 +129,7 @@ export interface ToolInvocation {
   readonly origin: ChangeOrigin
   readonly correlationId?: string
   readonly requestId?: string
+  readonly requestFence?: AgentFenceRequestEnvelope
 }
 
 export interface ToolGate {
@@ -141,6 +145,7 @@ export interface ToolGate {
   readonly invocation: InvocationHandle
   readonly origin: ChangeOrigin
   readonly review: ReviewGateMetadata
+  readonly fence?: AgentFenceContext
   readonly correlationId: string
   readonly requestId?: string
   readonly normalizedArgs: Readonly<Record<string, unknown>>
@@ -157,6 +162,7 @@ export interface ToolContext {
   readonly invocation: InvocationHandle
   readonly origin: ChangeOrigin
   readonly review: ReviewGateMetadata
+  readonly fence?: AgentFenceContext
   readonly correlationId: string
   readonly requestId?: string
   readonly tool: string
@@ -188,4 +194,5 @@ export interface ToolCatalogDeps {
   readonly principalResolver: PrincipalResolver
   readonly catalog?: readonly CatalogEntry[]
   readonly fault?: FaultPredicate
+  readonly fencePolicy?: AgentFencePolicySnapshot | null
 }

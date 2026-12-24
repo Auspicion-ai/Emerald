@@ -181,6 +181,9 @@ export class EmeraldTestsModule {
     if (!/^[A-Za-z0-9._:-]{8,128}$/.test(cctx.correlationId) || cctx.correlationId === 'tests-handler') {
       return this.fail('tests.run', 'tests.run', 'InvalidArgument', { ...cctx, correlationId: 'tests-handler' }, { field: '/correlationId', detail: 'valid correlationId required' })
     }
+    if ((ctx as { fence?: { active?: boolean } }).fence?.active === true) {
+      return this.fail('tests.run', 'tests.run', 'AgentFenceDenied', cctx, { field: 'fence', detail: 'fenced agent test tools are default-denied' })
+    }
     let snapCleanup: (() => Promise<void>) | undefined
     let runToken: string | undefined
     let profileIdForLock: string | undefined
@@ -339,6 +342,9 @@ export class EmeraldTestsModule {
     const cctx = this.corrCtx(ctx)
     if (!/^[A-Za-z0-9._:-]{8,128}$/.test(cctx.correlationId) || cctx.correlationId === 'tests-handler') {
       return this.fail('tests.latest', 'tests.latest', 'InvalidArgument', { ...cctx, correlationId: 'tests-handler' }, { field: '/correlationId', detail: 'valid correlationId required' })
+    }
+    if ((ctx as { fence?: { active?: boolean } }).fence?.active === true) {
+      return this.fail('tests.latest', 'tests.latest', 'AgentFenceDenied', cctx, { field: 'fence', detail: 'fenced agent test tools are default-denied' })
     }
     try {
       const closed = this.closed(args, ['projectId', 'profileId'], ['projectId'], cctx)

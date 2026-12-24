@@ -18,6 +18,8 @@ import {
   validateProjectPath
 } from './validate.js'
 import { ok, refuse, type ChangeOrigin, type CorrelationContext, type Outcome, type Refusal } from './result.js'
+import { validateAgentFenceReviewBinding, type AgentFenceReviewBinding, type AgentFenceScopeSnapshot } from './agent-fence.js'
+export type { AgentFenceReviewBinding, AgentFenceScopeSnapshot } from './agent-fence.js'
 
 export type PendingReviewStatus = 'pending' | 'approved' | 'rejected' | 'revise-requested' | 'stale'
 export type ReviewAction = 'approve' | 'revise' | 'reject'
@@ -59,6 +61,8 @@ export interface PendingReview {
   createdAt: string
   expiresAt: string
   status: PendingReviewStatus
+  fence?: AgentFenceReviewBinding
+  fenceScope?: AgentFenceScopeSnapshot
 }
 export interface ReviewStageResult { status: 'review-required'; reviewId: string; highlights: ReviewHighlight[]; targets: ReviewTarget[] }
 export interface ReviewStageRequest {
@@ -71,6 +75,8 @@ export interface ReviewStageRequest {
   expiresAt: string
   correlationId: string
   requestId?: string
+  fence?: AgentFenceReviewBinding
+  fenceScope?: AgentFenceScopeSnapshot
 }
 export interface ReviewStageSuccessReply {
   ok: true
@@ -615,10 +621,11 @@ function checkCandidateBounds(
 
 export function validatePendingReview(value: unknown, ctx: CorrelationContext): Outcome<PendingReview> {
   if (!isPlainObject(value)) return refuse('InvalidArgument', ctx, { field: '/pendingReview', detail: 'expected PendingReview object' })
-  const keys = ['reviewId', 'projectId', 'origin', 'actingAgent', 'target', 'candidateChange', 'createdAt', 'expiresAt', 'status']
+  const keys = ['reviewId', 'projectId', 'origin', 'actingAgent', 'target', 'candidateChange', 'createdAt', 'expiresAt', 'status', 'fence', 'fenceScope']
+  const required = ['reviewId', 'projectId', 'origin', 'actingAgent', 'target', 'candidateChange', 'createdAt', 'expiresAt', 'status']
   const u = unknownKeys(value, new Set(keys), ctx, '/pendingReview')
   if (!u.ok) return u
-  const miss = missingRequired(value, keys, ctx, '/pendingReview')
+  const miss = missingRequired(value, required, ctx, '/pendingReview')
   if (!miss.ok) return miss
   const reviewId = validateReviewId(value.reviewId, ctx)
   if (!reviewId.ok) return reviewId
@@ -651,7 +658,22 @@ export function validatePendingReview(value: unknown, ctx: CorrelationContext): 
   if (!expiresAt.ok) return expiresAt
   const expiry = checkExpiryWindow(createdAt.value, expiresAt.value, ctx, '/pendingReview')
   if (!expiry.ok) return expiry
+  let fence: AgentFenceReviewBinding | undefined
+  if (value.fence !== undefined) {
+    const f = validateAgentFenceReviewBinding(value.fence, ctx)
+    if (!f.ok) return refuse(f.refusal.name, ctx, { field: f.refusal.field ?? '/pendingReview/fence', detail: f.refusal.detail })
+    fence = f.value
+  }
+  let fenceScope: AgentFenceScopeSnapshot | undefined
+  if (value.fenceScope !== undefined) {
+    if (!isPlainObject(value.fenceScope) || !Array.isArray(value.fenceScope.files) || !Array.isArray(value.fenceScope.derived)) return refuse('InvalidArgument', ctx, { field: '/pendingReview/fenceScope' })
+    fenceScope = value.fenceScope as unknown as AgentFenceScopeSnapshot
+  }
+  if (fence?.active && fenceScope === undefined) return refuse('MissingField', ctx, { field: '/pendingReview/fenceScope' })
+  if (fence && !fence.active && fenceScope !== undefined) return refuse('InvalidArgument', ctx, { field: '/pendingReview/fenceScope', detail: 'inactive fence must omit fenceScope' })
   return ok({
+    ...(fence !== undefined ? { fence } : {}),
+    ...(fenceScope !== undefined ? { fenceScope } : {}),
     reviewId: reviewId.value,
     projectId: value.projectId,
     origin: origin.value,
@@ -690,7 +712,7 @@ export function assertPendingReviewCapacity(currentCount: unknown, ctx: Correlat
 export function validateReviewStageRequest(value: unknown, ctx: CorrelationContext): Outcome<ReviewStageRequest> {
   if (!isPlainObject(value)) return refuse('InvalidArgument', ctx, { field: '/', detail: 'expected stage request' })
   const allowed = new Set([
-    'projectId', 'origin', 'actingAgent', 'target', 'candidateChange', 'createdAt', 'expiresAt', 'correlationId', 'requestId'
+    'projectId', 'origin', 'actingAgent', 'target', 'candidateChange', 'createdAt', 'expiresAt', 'correlationId', 'requestId', 'fence', 'fenceScope'
   ])
   const u = unknownKeys(value, allowed, ctx, '')
   if (!u.ok) return u
@@ -721,7 +743,22 @@ export function validateReviewStageRequest(value: unknown, ctx: CorrelationConte
       return refuse('InvalidArgument', ctx, { field: '/requestId', detail: 'invalid requestId' })
     }
   }
+  let fence: AgentFenceReviewBinding | undefined
+  if (value.fence !== undefined) {
+    const f = validateAgentFenceReviewBinding(value.fence, ctx)
+    if (!f.ok) return refuse(f.refusal.name, ctx, { field: f.refusal.field ?? '/fence', detail: f.refusal.detail })
+    fence = f.value
+  }
+  let fenceScope: AgentFenceScopeSnapshot | undefined
+  if (value.fenceScope !== undefined) {
+    if (!isPlainObject(value.fenceScope) || !Array.isArray(value.fenceScope.files) || !Array.isArray(value.fenceScope.derived)) return refuse('InvalidArgument', ctx, { field: '/fenceScope' })
+    fenceScope = value.fenceScope as unknown as AgentFenceScopeSnapshot
+  }
+  if (fence?.active && fenceScope === undefined) return refuse('MissingField', ctx, { field: '/fenceScope' })
+  if (fence && !fence.active && fenceScope !== undefined) return refuse('InvalidArgument', ctx, { field: '/fenceScope', detail: 'inactive fence must omit fenceScope' })
   const out: ReviewStageRequest = {
+    ...(fence !== undefined ? { fence } : {}),
+    ...(fenceScope !== undefined ? { fenceScope } : {}),
     projectId: value.projectId,
     origin: origin.value,
     actingAgent: actingAgent.value,

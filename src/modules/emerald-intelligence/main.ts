@@ -16,6 +16,7 @@ import {
   type Refusal
 } from '../../shared/emerald/result.js'
 import type { CodeGraphPort, CodeStorePort, FactCitation, FactView, ToolContext } from '../../shared/emerald/ports.js'
+import { evaluateAgentFenceDerivedScope, type AgentFenceContext } from '../../shared/emerald/agent-fence.js'
 import { isPlainObject, validateId, validateIsoUtc } from '../../shared/emerald/validate.js'
 import type { ToolCatalogPort, ToolHandler, ToolRegistration } from '../../mcp/types.js'
 import type { EmbeddingPort } from '../../shared/emerald/ports.js'
@@ -101,6 +102,22 @@ function hasLoneSurrogate(value: string): boolean {
 
 function sha256(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex')
+}
+
+function activeFenceOf(ctx: unknown): AgentFenceContext | undefined {
+  const f = (ctx as { fence?: AgentFenceContext } | undefined)?.fence
+  return f && f.active ? f : undefined
+}
+
+function fenceWholeProjectRead(fence: AgentFenceContext, projectId: string): boolean {
+  const layers = [...fence.policies.map((p) => p.files), ...(fence.envelope ? [fence.envelope.files] : [])]
+  if (layers.length === 0) return false
+  return layers.every((rules) => rules.some((r) => r.projectId === projectId && r.read.kind === 'whole' && (r.paths?.length ?? 0) === 0 && (r.pathPrefixes?.length ?? 0) === 0 && (r.excludePaths?.length ?? 0) === 0))
+}
+
+function fenceDerivedAllowed(fence: AgentFenceContext, access: 'read' | 'write', ctx: CorrelationContext): boolean {
+  const allowed = evaluateAgentFenceDerivedScope(fence, { kind: 'fact', access }, ctx)
+  return allowed.ok && allowed.value.allowed
 }
 
 export class EmeraldIntelligenceModule {
@@ -362,6 +379,10 @@ export class EmeraldIntelligenceModule {
     try {
       const validated = validateSearchArgs(args, cctx, this.deps.limits)
       if (!validated.ok) return this.fail(event, event, validated.refusal.name, cctx, { field: validated.refusal.field, detail: validated.refusal.detail })
+      const searchFence = activeFenceOf(ctx)
+      if (searchFence && !fenceWholeProjectRead(searchFence, validated.value.projectId)) {
+        return this.fail(event, event, 'AgentFenceDenied', cctx, { field: 'fence', detail: 'fenced semantic search requires whole-project read scope' })
+      }
       const out = await runSemanticSearch({ store: this.deps.store, graph: this.deps.graph, ...(this.deps.limits ? { limits: this.deps.limits } : {}) }, validated.value, cctx)
       if (!out.ok) {
         return this.fail(event, event, out.refusal.name, cctx, {
@@ -381,6 +402,8 @@ export class EmeraldIntelligenceModule {
     const event = 'emerald.attribution.query'
     const { ok: ctxOk, ctx: cctx } = this.contextOf(ctx)
     if (!ctxOk) return this.fail(event, event, 'InvalidArgument', cctx, { field: '/correlationId', detail: 'valid correlationId required' })
+    const queryFence = activeFenceOf(ctx)
+    if (queryFence && !fenceDerivedAllowed(queryFence, 'read', cctx)) return this.fail(event, event, 'AgentFenceDenied', cctx, { field: 'fence', detail: 'fenced attribution read requires derived fact read scope' })
     try {
       const closed = this.closedArgs(args, ['projectId', 'evidenceKind', 'evidenceDocumentId', 'limit'], ['projectId'], cctx)
       if (!closed.ok) return this.fail(event, event, closed.refusal.name, cctx, { field: closed.refusal.field, detail: closed.refusal.detail })
@@ -577,6 +600,8 @@ export class EmeraldIntelligenceModule {
     const event = 'emerald.attribution.propose'
     const { ok: ctxOk, ctx: cctx } = this.contextOf(ctx)
     if (!ctxOk) return this.fail(event, event, 'InvalidArgument', cctx, { field: '/correlationId', detail: 'valid correlationId required' })
+    const proposeFence = activeFenceOf(ctx)
+    if (proposeFence && (!fenceDerivedAllowed(proposeFence, 'read', cctx) || !fenceDerivedAllowed(proposeFence, 'write', cctx))) return this.fail(event, event, 'AgentFenceDenied', cctx, { field: 'fence', detail: 'fenced attribution write requires derived fact read/write scope' })
     try {
       const parsed = this.validateProposeArgs(args, cctx)
       if (!parsed.ok) return this.fail(event, event, parsed.refusal.name, cctx, { field: parsed.refusal.field, detail: parsed.refusal.detail })
@@ -796,6 +821,8 @@ export class EmeraldIntelligenceModule {
     const event = 'emerald.fact.compile'
     const { ok: ctxOk, ctx: cctx } = this.contextOf(ctx)
     if (!ctxOk) return this.fail(event, event, 'InvalidArgument', cctx, { field: '/correlationId', detail: 'valid correlationId required' })
+    const compileFence = activeFenceOf(ctx)
+    if (compileFence && (!fenceDerivedAllowed(compileFence, 'read', cctx) || !fenceDerivedAllowed(compileFence, 'write', cctx))) return this.fail(event, event, 'AgentFenceDenied', cctx, { field: 'fence', detail: 'fenced fact compile requires derived fact read/write scope' })
     try {
       const parsed = this.validateCompileArgs(args, cctx)
       if (!parsed.ok) return this.fail(event, event, parsed.refusal.name, cctx, { field: parsed.refusal.field, detail: parsed.refusal.detail })

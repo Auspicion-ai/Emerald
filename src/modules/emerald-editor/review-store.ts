@@ -371,7 +371,9 @@ export class ReviewStore {
         candidateChange: deepCloneFreeze(req.candidateChange),
         createdAt,
         expiresAt,
-        status: 'pending'
+        status: 'pending',
+        ...(req.fence !== undefined ? { fence: deepCloneFreeze(req.fence) } : {}),
+        ...(req.fenceScope !== undefined ? { fenceScope: deepCloneFreeze(req.fenceScope) } : {})
       }
       this.records.set(review.reviewId, review)
       this.emitLifecycle('emerald.review.staged', this.stageMetadata(review))

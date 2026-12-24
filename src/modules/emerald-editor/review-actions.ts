@@ -28,6 +28,7 @@ import {
   type TrustedCallerContext
 } from '../../shared/emerald/review.js'
 import { isPlainObject } from '../../shared/emerald/validate.js'
+import { resolveAgentFenceContext, type AgentFencePolicySnapshot } from '../../shared/emerald/agent-fence.js'
 import type { CodeGraphPort, CodeStorePort, ToolContext } from '../../shared/emerald/ports.js'
 import { emitEvent, isLogSink, type EventBus, type LimitOverrides, type RefusalLogger } from './events.js'
 import type { ReviewStore } from './review-store.js'
@@ -72,6 +73,7 @@ export interface ReviewActionsDeps {
   readonly ids: IdPort
   readonly feedback?: AgentFeedbackSink
   readonly limits?: LimitOverrides
+  readonly fencePolicy?: AgentFencePolicySnapshot | null
 }
 
 interface CommentDelivery {
@@ -898,12 +900,32 @@ export class ReviewActions {
     return ok({ targets: review.target.map((t) => ({ ...t })) })
   }
 
+  private fenceCurrent(review: PendingReview, ctx: CorrelationContext): Outcome<true> {
+    if (!review.fence || !review.fence.active) return ok(true)
+    const snapshot = this.deps.fencePolicy ?? null
+    const resolved = resolveAgentFenceContext({
+      snapshot,
+      identity: { principalId: review.fence.principalId, kind: 'agent', transport: review.actingAgent.transport, tool: review.actingAgent.tool, origin: review.origin },
+      tool: review.actingAgent.tool,
+      origin: review.origin
+    }, ctx)
+    if (!resolved.ok) return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/fence', detail: 'agent fence current policy unavailable or invalid' })
+    const cur = resolved.value
+    if (!cur.active) return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/fence', detail: 'agent fence revoked or inactive' })
+    if (cur.policyId !== review.fence.policyId || cur.policyVersion !== review.fence.policyVersion || cur.policyDigest !== review.fence.policyDigest || cur.principalId !== review.fence.principalId) {
+      return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/fence', detail: 'agent fence changed or revoked' })
+    }
+    return ok(true)
+  }
+
   private async approveReviewInternal(
     action: 'approve' | 'reject' | 'revise' | 'bulk',
     review: PendingReview,
     ctx: CorrelationContext & { readonly requestId?: string; readonly actor?: string },
     logConflict: boolean
   ): Promise<Outcome<InternalApproval>> {
+    const fenceOk = this.fenceCurrent(review, ctx)
+    if (!fenceOk.ok) return this.failure(action, fenceOk.refusal.name, ctx, { subject: review.reviewId, field: '/fence', detail: 'agent fence changed or was revoked' }) as unknown as Outcome<InternalApproval>
     const verified = await this.verifyTargetsAndCandidate(action, review, ctx)
     if (!verified.ok) return verified as Outcome<never> as unknown as Outcome<InternalApproval>
     const candidate = verified.value.candidate
@@ -1048,6 +1070,11 @@ export class ReviewActions {
     }
     // Prevalidate every target/candidate in the group before any mutation in the group.
     for (const { review } of candidates) {
+      const fenceOk = this.fenceCurrent(review, ctx)
+      if (!fenceOk.ok) {
+        for (const { review: r } of candidates) this.deps.store.markStale(r.reviewId, 'conflict', ctx)
+        return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/fence', detail: 'bulk review fence stale' }) as unknown as Outcome<never>
+      }
       const verified = await this.verifyTargetsAndCandidate('bulk', review, ctx)
       if (!verified.ok) return verified as unknown as Outcome<never>
     }

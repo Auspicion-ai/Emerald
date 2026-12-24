@@ -51,3 +51,7 @@ Source: `strata/canonical/limits.json`.
 | `MAX_POLICY_MODULES` | 64 | modules | policy allowedModules list |
 | `MAX_CAPABILITY_TOKEN_BYTES` | 8192 | bytes | one host capability token/header |
 | `MAX_JTI_CACHE_ENTRIES` | 10000 | entries | bridge jti replay cache (fail-closed overflow) |
+| `MAX_FENCE_POLICIES` | 64 | policies | one operator agent-fence snapshot |
+| `MAX_FENCE_RULES` | 64 | rules | file/derived scope rules per fence policy |
+| `MAX_FENCE_RANGES` | 128 | ranges/anchors | line ranges, line-node anchor pairs, and declaration selectors per fence rule |
+| `MAX_FENCE_REQUEST_BYTES` | 65536 | bytes | one request-scoped agent fence envelope |

@@ -1,0 +1,388 @@
+import { createHash } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
+import { canonicalJsonString } from '../../../src/shared/emerald/canonical-json.js'
+import { ok, refuse, type InvocationHandle, type Outcome } from '../../../src/shared/emerald/result.js'
+import {
+  computeAgentFenceSnapshotDigest,
+  evaluateAgentFenceFileScope,
+  inactiveAgentFenceContext,
+  isAgentFenceProjectPathWithin,
+  resolveAgentFenceContext,
+  toAgentFenceReviewBinding,
+  validateAgentFencePolicySnapshot,
+  type AgentFenceContext,
+  type AgentFencePolicySnapshot,
+  type AgentFencePolicy,
+  type AgentFenceRequestEnvelope
+} from '../../../src/shared/emerald/agent-fence.js'
+import { parseFile } from '../../../src/code-graph/parser-registry.js'
+import { validateGraph } from '../../../src/code-graph/validate.js'
+import { projectFencedRead, resolveDeclarationSignatures, validateFencedSectionEdit } from '../../../src/code-graph/fence.js'
+import type { SourceFileGraph } from '../../../src/code-graph/schema.js'
+import { ToolCatalog } from '../../../src/mcp/index.js'
+import type { Principal, ToolContext, ToolOutcome } from '../../../src/mcp/types.js'
+import { makeHandle, makePrincipal, registrationFor, schemaFor, clock, ALL_GROUPS } from '../mcp-contract/helpers.js'
+import { makeEnv as makeEditorEnv } from '../editor-ui/helpers.js'
+import { createCodeGraphPort } from '../../../src/code-graph/ports.js'
+import { capabilityToken } from '../gnosis-store/helpers.js'
+
+const CORR = 'corr-agent-fence-0001'
+const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
+const clockApi = { now: () => '2026-01-01T00:00:00.000Z' }
+const ctx = { correlationId: CORR }
+
+async function parse(text: string, previousGraph?: SourceFileGraph, path = 'tests/unit.test.ts'): Promise<SourceFileGraph> {
+  const res = await parseFile({ path, language: 'typescript', text, correlationId: CORR, ...(previousGraph ? { previousGraph } : {}) }, { clock: clockApi })
+  if (!res.ok) throw new Error(`parse failed: ${res.refusal.name} ${res.refusal.detail ?? ''}`)
+  return res.value
+}
+
+function makeSnapshot(policies: AgentFencePolicy[], requireFenceForAgents = false): AgentFencePolicySnapshot {
+  const base = { schema: 'emerald-agent-fence/1' as const, requireFenceForAgents, policies }
+  const digest = computeAgentFenceSnapshotDigest({ schema: base.schema, requireFenceForAgents, policies }, ctx)
+  if (!digest.ok) throw new Error('digest failed')
+  return { ...base, policyDigest: digest.value, approvedBy: 'operator-1', approvedAt: '2026-01-01T00:00:00.000Z' }
+}
+
+function fileRule(overrides: Partial<AgentFencePolicy['files'][number]> = {}): AgentFencePolicy['files'][number] {
+  return {
+    projectId: 'prj-test',
+    paths: ['tests/unit.test.ts', 'src/a.ts'],
+    read: { kind: 'whole' },
+    write: { kind: 'whole' },
+    ...overrides
+  }
+}
+
+function agentPrincipal(id = 'agent-unitwriter'): Principal {
+  return makePrincipal({ actorId: id, transport: 'http', roles: [], kind: 'agent', authorship: 'Agent', grantedGroups: [...ALL_GROUPS], aiTier: 'full', reviewRequired: false })
+}
+
+function makeGateEnv(snapshot: AgentFencePolicySnapshot | null) {
+  const records: unknown[] = []
+  const calls: ToolContext[] = []
+  const catalog = new ToolCatalog({
+    clock,
+    ids: { mint: (kind: string) => kind === 'correlation' ? CORR : `req-${kind}-0001` } as never,
+    log: { write: (r: unknown) => { records.push(r) } } as never,
+    principalResolver: {
+      resolve: (handle: InvocationHandle) => {
+        if (handle === agentHandle) return ok(agentPrincipal())
+        if (handle === humanHandle) return ok(makePrincipal({ actorId: 'window-admin', transport: 'window', roles: ['admin'], kind: 'human', authorship: 'Operator', sessionId: 'session-admin' }))
+        return refuse('NotAuthorized', ctx)
+      },
+      trustedLlmLineage: () => true
+    },
+    fencePolicy: snapshot
+  })
+  const agentHandle = makeHandle('agent')
+  const humanHandle = makeHandle('human')
+  const declare = (module: 'emerald-editor' | 'emerald-tests', tools: string[]) => {
+    const regs = tools.map((tool) => registrationFor(tool, module, async (args, c) => { calls.push(c); return ok({ tool, args }) }, { argSchema: schemaFor(tool) }))
+    const out = catalog.declare({ module, tools: regs })
+    if (!out.ok) throw new Error(JSON.stringify(out))
+  }
+  declare('emerald-editor', ['emerald.file.read_source', 'emerald.file.save'])
+  declare('emerald-tests', ['emerald.tests.run'])
+  return { catalog, agentHandle, humanHandle, records, calls }
+}
+
+describe('shared agent fence contract', () => {
+  it('validates closed snapshots, digest, intersections, narrowing-only requests, and path/section predicates', () => {
+    const policy: AgentFencePolicy = {
+      policyId: 'fence-unitwriter-v1',
+      policyVersion: 1,
+      scopeKind: 'principal',
+      match: { principalIds: ['agent-unitwriter'] },
+      defaultAction: 'deny',
+      files: [fileRule({ write: { kind: 'section-between-line-anchors', sections: [{ start: { nodeId: 'l:2', textSha256: sha('// start') }, end: { nodeId: 'l:5', textSha256: sha('// end') } }] } })],
+      requestsAllowed: true
+    }
+    const snapshot = makeSnapshot([policy])
+    const validated = validateAgentFencePolicySnapshot(snapshot, ctx)
+    expect(validated.ok).toBe(true)
+
+    const resolved = resolveAgentFenceContext({
+      snapshot,
+      identity: { principalId: 'agent-unitwriter', kind: 'agent', module: 'emerald-editor', transport: 'http' },
+      tool: 'emerald.file.read_source',
+      origin: 'mcp'
+    }, ctx)
+    expect(resolved.ok).toBe(true)
+    if (!resolved.ok) return
+    expect(resolved.value.active).toBe(true)
+    expect(resolved.value.fenceDigest).toMatch(/^[a-f0-9]{64}$/)
+    const fileScope = evaluateAgentFenceFileScope(resolved.value, { projectId: 'prj-test', path: 'tests/unit.test.ts' }, ctx)
+    expect(fileScope.ok && fileScope.value.active).toBe(true)
+    if (fileScope.ok) expect(fileScope.value.write?.kind).toBe('section-between-line-anchors')
+    const denied = evaluateAgentFenceFileScope(resolved.value, { projectId: 'prj-test', path: 'src/other.ts' }, ctx)
+    expect(denied.ok && denied.value.read?.kind).toBe('deny')
+
+    const narrowing: AgentFenceRequestEnvelope = {
+      schema: 'emerald-agent-fence/1',
+      files: [{ projectId: 'prj-test', paths: ['tests/unit.test.ts'], read: { kind: 'line-ranges', ranges: [{ startLine: 2, endLine: 5 }] }, write: { kind: 'deny' } }]
+    }
+    const withRequest = resolveAgentFenceContext({
+      snapshot,
+      identity: { principalId: 'agent-unitwriter', kind: 'agent' },
+      tool: 'emerald.file.read_source',
+      origin: 'mcp',
+      requestEnvelope: narrowing
+    }, ctx)
+    expect(withRequest.ok && withRequest.value.requestScoped).toBe(true)
+
+    const widening: AgentFenceRequestEnvelope = {
+      schema: 'emerald-agent-fence/1',
+      files: [{ projectId: 'prj-test', paths: ['tests/unit.test.ts', 'src/other.ts'], read: { kind: 'whole' }, write: { kind: 'whole' } }]
+    }
+    const widened = resolveAgentFenceContext({
+      snapshot,
+      identity: { principalId: 'agent-unitwriter', kind: 'agent' },
+      tool: 'emerald.file.read_source',
+      origin: 'mcp',
+      requestEnvelope: widening
+    }, ctx)
+    expect(!widened.ok && widened.refusal.name).toBe('AgentFenceDenied')
+
+    const human = resolveAgentFenceContext({
+      snapshot,
+      identity: { principalId: 'window-admin', kind: 'human', roles: ['admin'], transport: 'window' },
+      tool: 'emerald.file.save',
+      origin: 'human'
+    }, ctx)
+    expect(human.ok && human.value.active).toBe(false)
+    expect(isAgentFenceProjectPathWithin('tests/a.ts', 'tests')).toBe(true)
+    expect(isAgentFenceProjectPathWithin('tests-evil/a.ts', 'tests')).toBe(false)
+    const binding = toAgentFenceReviewBinding(resolved.value)
+    expect(binding.active).toBe(true)
+    expect(binding.scope?.files.length).toBeGreaterThan(0)
+  })
+})
+
+describe('code-graph fenced anchors, signatures, projection, and section edits', () => {
+  const baseText = [
+    'export function target(x: number): number {',
+    '  const hiddenBody = x + 1;',
+    '  return hiddenBody;',
+    '}',
+    '// start',
+    'const a = 1;',
+    '// end',
+    'export function other() { return 2; }',
+    ''
+  ].join('\n')
+
+  it('preserves anchor line node ids across inserts and allows writes strictly between anchors', async () => {
+    const base = await parse(baseText)
+    const startAnchor = base.lines.find((l) => l.text === '// start')!
+    const endAnchor = base.lines.find((l) => l.text === '// end')!
+    const candidateText = [
+      'export function target(x: number): number {',
+      '  const hiddenBody = x + 1;',
+      '  return hiddenBody;',
+      '}',
+      '// start',
+      'const a = 1;',
+      'const b = 2;',
+      'const c = 3;',
+      '// end',
+      'export function other() { return 2; }',
+      ''
+    ].join('\n')
+    const candidate = await parse(candidateText, base)
+    expect(candidate.lines.find((l) => l.text === '// start')?.id).toBe(startAnchor.id)
+    expect(candidate.lines.find((l) => l.text === '// end')?.id).toBe(endAnchor.id)
+    const section = { start: { nodeId: startAnchor.id, textSha256: sha(startAnchor.text) }, end: { nodeId: endAnchor.id, textSha256: sha(endAnchor.text) } }
+    const valid = validateFencedSectionEdit({ baseGraph: base, candidateGraph: candidate, sections: [section], correlationId: CORR })
+    expect(valid.ok, JSON.stringify(valid)).toBe(true)
+
+    const outsideText = baseText.replace('// end\n', '// end\nconst leaked = 9;\n')
+    const outside = await parse(outsideText, base)
+    const outsideValid = validateFencedSectionEdit({ baseGraph: base, candidateGraph: outside, sections: [section], correlationId: CORR })
+    expect(!outsideValid.ok && outsideValid.refusal.name).toBe('AgentFenceDenied')
+
+    const tamperedText = baseText.replace('// end\n', '// END\n')
+    const tampered = await parse(tamperedText, base)
+    const tamperedValid = validateFencedSectionEdit({ baseGraph: base, candidateGraph: tampered, sections: [section], correlationId: CORR })
+    expect(!tamperedValid.ok).toBe(true)
+  })
+
+  it('resolves a signature span and projects signature-only reads without leaking hidden body text', async () => {
+    const graph = await parse(baseText)
+    const sig = resolveDeclarationSignatures({ graph, selectors: [{ name: 'target' }], correlationId: CORR })
+    expect(sig.ok).toBe(true)
+    if (!sig.ok) return
+    expect(sig.value[0]!.fragments.map((f) => f.text).join('\n')).toContain('export function target(x: number): number')
+    expect(sig.value[0]!.fragments.map((f) => f.text).join('\n')).not.toContain('hiddenBody')
+    const projected = projectFencedRead({
+      graph,
+      scope: { kind: 'declaration-signature', declarations: [{ name: 'target' }] },
+      policyDigest: 'a'.repeat(64),
+      correlationId: CORR,
+      documentId: 'doc-1',
+      revision: 1
+    })
+    expect(projected.ok).toBe(true)
+    if (!projected.ok) return
+    const serialized = canonicalJsonString(projected.value)
+    expect(serialized).toContain('export function target(x: number): number')
+    expect(serialized).not.toContain('hiddenBody')
+    expect(serialized).not.toContain('return hiddenBody')
+    expect(serialized).not.toContain('other')
+    expect(projected.value.projectionHash).toMatch(/^[a-f0-9]{64}$/)
+  })
+})
+
+describe('mcp-contract fence gate and in-app behavior', () => {
+  it('enforces per-principal fence, request narrowing, reserved args, tests default-deny, and leaves human UI unfenced', async () => {
+    const policy: AgentFencePolicy = {
+      policyId: 'fence-unitwriter-v1',
+      policyVersion: 1,
+      scopeKind: 'principal',
+      match: { principalIds: ['agent-unitwriter'] },
+      defaultAction: 'deny',
+      files: [fileRule()],
+      requestsAllowed: true
+    }
+    const snapshot = makeSnapshot([policy])
+    const env = makeGateEnv(snapshot)
+
+    const allowed = await env.catalog.invoke({ tool: 'emerald.file.read_source', args: { documentId: 'doc-1' }, invocation: env.agentHandle, origin: 'mcp', correlationId: CORR })
+    expect(allowed.ok).toBe(true)
+    if (allowed.ok) {
+      const out = allowed.value as ToolOutcome<unknown>
+      expect((out as unknown as { data: { tool: string } }).data.tool).toBe('emerald.file.read_source')
+    }
+    const testsDenied = await env.catalog.invoke({ tool: 'emerald.tests.run', args: { documentId: 'doc-1' }, invocation: env.agentHandle, origin: 'mcp', correlationId: CORR })
+    expect(!testsDenied.ok && testsDenied.refusal.name).toBe('AgentFenceDenied')
+    expect(env.calls.length).toBe(1)
+
+    const argsOverride = await env.catalog.invoke({ tool: 'emerald.file.read_source', args: { documentId: 'doc-1', fence: { files: [] } }, invocation: env.agentHandle, origin: 'mcp', correlationId: CORR } as never)
+    expect(!argsOverride.ok && argsOverride.refusal.name).toBe('UnknownField')
+
+    const human = await env.catalog.invoke({ tool: 'emerald.file.read_source', args: { documentId: 'doc-1' }, invocation: env.humanHandle, origin: 'human', correlationId: CORR })
+    expect(human.ok).toBe(true)
+    const humanLlm = await env.catalog.invoke({ tool: 'emerald.file.read_source', args: { documentId: 'doc-1' }, invocation: env.humanHandle, origin: 'llm', correlationId: CORR })
+    expect(!humanLlm.ok && humanLlm.refusal.name === 'AgentFenceDenied').toBe(true)
+  })
+})
+
+describe('editor-ui fenced reads/writes', () => {
+  it('projects signature-only read_source and confines save to anchored section', async () => {
+    const env = makeEditorEnv()
+    env.store.seedProject('prj-test', 'Test')
+    const source = await env.parseSource('export function target(x: number): number {\n  const hiddenBody = x + 1;\n  return hiddenBody;\n}\n// start\nconst a = 1;\n// end\n', 'src/a.ts')
+    const doc = env.store.seedDoc('doc-1', 'a.ts', source, ['emerald:doc:source-file', 'project:prj-test'])
+    const anchorStart = source.lines.find((l) => l.text === '// start')!
+    const anchorEnd = source.lines.find((l) => l.text === '// end')!
+    const fence = makeSnapshot([{
+      policyId: 'fence-unitwriter-v1',
+      policyVersion: 1,
+      scopeKind: 'principal',
+      match: { principalIds: ['agent-unitwriter'] },
+      defaultAction: 'deny',
+      files: [{
+        projectId: 'prj-test',
+        paths: ['src/a.ts'],
+        read: { kind: 'declaration-signature', declarations: [{ name: 'target' }] },
+        write: { kind: 'section-between-line-anchors', sections: [{ start: { nodeId: anchorStart.id, textSha256: sha(anchorStart.text) }, end: { nodeId: anchorEnd.id, textSha256: sha(anchorEnd.text) } }] }
+      }]
+    }])
+    const resolved = resolveAgentFenceContext({ snapshot: fence, identity: { principalId: 'agent-unitwriter', kind: 'agent' }, tool: 'emerald.file.read_source', origin: 'mcp' }, ctx)
+    expect(resolved.ok).toBe(true)
+    if (!resolved.ok) return
+    const agentCtx = env.makeCtx({ principal: 'agent-unitwriter', actor: 'agent-unitwriter', kind: 'agent', roles: [], authorship: 'Agent', transport: 'http', origin: 'mcp', fence: resolved.value })
+    const read = await env.module.readSource({ documentId: 'doc-1' }, agentCtx)
+    expect(read.ok, JSON.stringify(read)).toBe(true)
+    if (read.ok) {
+      const text = JSON.stringify(read.value.lines.map((l) => l.text))
+      expect(text).toContain('export function target(x: number): number')
+      expect(text).not.toContain('hiddenBody')
+      expect(read.value.fenced).toBe(true)
+    }
+    const exportDenied = await env.module.exportFile({ documentId: 'doc-1' }, agentCtx)
+    expect(!exportDenied.ok && exportDenied.refusal.name).toBe('AgentFenceDenied')
+
+    const insertOps = [
+      { kind: 'insertLine' as const, afterLine: 6, text: 'const b = 2;' },
+      { kind: 'insertLine' as const, afterLine: 7, text: 'const c = 3;' }
+    ]
+    const saved = await env.module.saveFile({ documentId: 'doc-1', baseRevision: doc.revision, operations: insertOps }, agentCtx)
+    expect(saved.ok, JSON.stringify(saved)).toBe(true)
+    const after = env.store.docs.get('doc-1')!
+    const afterLines = after.graph.lines.map((l) => l.text)
+    expect(afterLines).toContain('const b = 2;')
+    expect(afterLines).toContain('const c = 3;')
+    expect(afterLines.find((t) => t === '// end')).toBe('// end')
+
+    const outsideOps = [{ kind: 'insertLine' as const, afterLine: 9, text: 'const leaked = 9;' }]
+    const deniedSave = await env.module.saveFile({ documentId: 'doc-1', baseRevision: after.revision, operations: outsideOps }, agentCtx)
+    expect(!deniedSave.ok && deniedSave.refusal.name).toBe('AgentFenceDenied')
+    expect(env.store.docs.get('doc-1')!.revision).toBe(after.revision)
+
+    // Human window UI remains unfenced.
+    const humanCtx = env.makeCtx({ origin: 'human', fence: inactiveAgentFenceContext() })
+    const humanExport = await env.module.exportFile({ documentId: 'doc-1' }, humanCtx)
+    expect(humanExport.ok).toBe(true)
+  })
+})
+
+describe('gnosis-store bridge authoritative fence', () => {
+  it('allows in-section fenced commit and refuses out-of-section commit with zero mutation', async () => {
+    const { makeTestBridge } = await import('../gnosis-store/bridge-fixture.js')
+    const { parseFile: parseGraphFile } = await import('../../../src/code-graph/parser-registry.js')
+    const source = 'const a = 1;\n// start\nconst b = 2;\n// end\nconst c = 3;\n'
+    const graphRes = await parseGraphFile({ path: 'src/a.ts', language: 'typescript', text: source, correlationId: CORR }, { clock: clockApi })
+    expect(graphRes.ok).toBe(true)
+    if (!graphRes.ok) return
+    const first = graphRes.value
+    const start = first.lines.find((l) => l.text === '// start')!
+    const end = first.lines.find((l) => l.text === '// end')!
+    const snapshot = makeSnapshot([{
+      policyId: 'fence-agent-bridge-v1',
+      policyVersion: 1,
+      scopeKind: 'principal',
+      match: { principalIds: ['agent-unitwriter'] },
+      defaultAction: 'deny',
+      files: [{
+        projectId: 'prj-test',
+        paths: ['src/a.ts'],
+        read: { kind: 'whole' },
+        write: { kind: 'section-between-line-anchors', sections: [{ start: { nodeId: start.id, textSha256: sha(start.text) }, end: { nodeId: end.id, textSha256: sha(end.text) } }] }
+      }]
+    }])
+    const t = await makeTestBridge({ fencePolicy: snapshot })
+    try {
+      const opened = await t.call('/emerald-store/open-project', { name: 'Emerald', projectId: 'prj-test' })
+      expect(opened.status).toBe(200)
+      const h = opened.json.value
+      const created = await t.call('/emerald-store/create-source-document', { wikiId: h.wikiId, projectId: h.projectId, path: 'src/a.ts' })
+      expect(created.status).toBe(200)
+      const docId = created.json.value.documentId
+      const committed = await t.call('/emerald-store/commit-file', { documentId: docId, baseRevision: 0, graph: first, title: 'a.ts', tags: [] })
+      expect(committed.status).toBe(200)
+      // Agent with valid fence token can read projected/whole and commit inside section (fresh jti per call).
+      const agentOpts = () => ({
+        token: capabilityToken({ sub: 'agent-unitwriter', kind: 'agent', roles: [], transport: 'http', module: 'emerald-editor', sessionId: undefined }),
+        module: 'emerald-editor', kind: 'agent', roles: [], transport: 'http'
+      })
+      const read = await t.call('/emerald-store/get-file', { documentId: docId }, agentOpts())
+      expect(read.status).toBe(200)
+      const inserted = await parseGraphFile({ path: 'src/a.ts', language: 'typescript', text: source.replace('const b = 2;\n', 'const b = 2;\nconst inside = 4;\n'), correlationId: CORR, previousGraph: first }, { clock: clockApi })
+      expect(inserted.ok).toBe(true)
+      if (!inserted.ok) return
+      const okCommit = await t.call('/emerald-store/commit-file', { documentId: docId, baseRevision: 1, graph: inserted.value, title: 'a.ts', tags: [] }, agentOpts())
+      expect(okCommit.status).toBe(200)
+      const revAfter = t.engine.docs.get(docId)!.revision
+      const outside = await parseGraphFile({ path: 'src/a.ts', language: 'typescript', text: source.replace('// end\n', '// end\nconst leaked = 9;\n'), correlationId: CORR, previousGraph: first }, { clock: clockApi })
+      expect(outside.ok).toBe(true)
+      if (!outside.ok) return
+      const denied = await t.call('/emerald-store/commit-file', { documentId: docId, baseRevision: revAfter, graph: outside.value, title: 'a.ts', tags: [] }, agentOpts())
+      expect(denied.status).toBe(400)
+      expect(denied.json.refusal.name).toBe('AgentFenceDenied')
+      expect(t.engine.docs.get(docId)!.revision).toBe(revAfter)
+    } finally {
+      await t.close()
+    }
+  })
+})

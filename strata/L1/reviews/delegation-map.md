@@ -40,7 +40,7 @@
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
 - **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
-- **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
+- **Census:** 58 refusals, 51 limits, 21 global vectors, 13 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
 - **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.
@@ -49,7 +49,7 @@
 
 ## Review Required design wave (D-19/D-20 + Playwright harness, 2026-12-22)
 
-| Component | Prefix | Brief scope | Output directory | Status |
+| Component | Prefix | Brief scope | Output directory | Status / reviewer |
 |---|---|---|---|---|
 | `shared-contracts` | SC | PendingReview/ChangeOrigin/review filters/bulk/comment contracts + tests | `strata/L2/shared-contracts/` | completed; reconciled (D-21..24 wave) |
 | `mcp-contract` | MC | trusted origin, review action tools window-only/self-approval denial, review gate/tests | `strata/L2/mcp-contract/` | completed; reconciled (D-21..24 wave) |
@@ -58,3 +58,18 @@
 | `gnosis-store` | GS | atomic approve for absent prior state, staged batch, bridge-auth negative cases | `strata/L2/gnosis-store/` | completed; reconciled (D-21..24 wave) |
 | `refactor-cascade` | RC | staged apply candidate handoff, preview consumption, approval revalidation | `strata/L2/refactor-cascade/` | completed; reconciled (D-21..24 wave) |
 | `oracle-harness` | OH | Review Required fixtures/cases, Playwright session harness, bridge-auth negatives | `strata/L2/oracle-harness/` | completed; reconciled (D-21..24 wave) |
+
+## Agent work fences design wave (D-30 / FR-EMERALD-02, 2026-12-23)
+
+| Component | Prefix | Brief scope | Output directory | Status / reviewer |
+|---|---|---|---|---|
+| `shared-contracts` | SC | fence schema/types/validation/intersection/digest/request envelope/pure predicates | `strata/L2/shared-contracts/` | authored (independent adversarial review pending/triage) |
+| `code-graph` | CG | insertion-stable anchors, signature spans, projection view, section-edit validation | `strata/L2/code-graph/` | authored (independent adversarial review pending/triage) |
+| `mcp-contract` | MC | gate fence metadata/request narrowing/reserved args/pre-checks/logs | `strata/L2/mcp-contract/` | authored (independent adversarial review pending/triage) |
+| `gnosis-store` | GS | bridge operator policy snapshot/routes/filtering/write diff/policy lifecycle | `strata/L2/gnosis-store/` | authored (independent adversarial review pending/triage) |
+| `editor-ui` | EU | file read projections/save/import/section/draft/review lock | `strata/L2/editor-ui/` | authored (independent adversarial review pending/triage) |
+| `refactor-cascade` | RC | preview/apply scope + all-or-nothing + review fence binding | `strata/L2/refactor-cascade/` | authored (independent adversarial review pending/triage) |
+| `ai-tooling` | AI | scoped search/attribution/facts/providers/cache/review binding | `strata/L2/ai-tooling/` | authored (independent adversarial review pending/triage) |
+| `test-instrumentation` | TI | test run/latest fence scope/default-deny/derived metadata | `strata/L2/test-instrumentation/` | authored (independent adversarial review pending/triage) |
+| `oracle-harness` | OH | fence fixtures/fakes/assertions/parity/review/PWS-16/AV-19..21 | `strata/L2/oracle-harness/` | authored (independent adversarial review pending/triage) |
+

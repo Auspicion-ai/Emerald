@@ -230,6 +230,7 @@
         "listProjects",
         "listFiles",
         "getFileDocument",
+        "getFencedFileDocument",
         "getFileDocuments",
         "readDocumentNode",
         "createSourceDocument",
@@ -847,6 +848,7 @@
         "listProjects",
         "listFiles",
         "getFileDocument",
+        "getFencedFileDocument",
         "getFileDocuments",
         "readDocumentNode",
         "createSourceDocument",
@@ -863,6 +865,7 @@
         "getProject",
         "listFiles",
         "getFileDocument",
+        "getFencedFileDocument",
         "getFileDocuments",
         "readDocumentNode",
         "commitBatch",
@@ -872,6 +875,7 @@
         "getProject",
         "listFiles",
         "getFileDocument",
+        "getFencedFileDocument",
         "getFileDocuments",
         "readDocumentNode",
         "query",
@@ -932,7 +936,8 @@
       "subscribeChanges",
       "query",
       "readFacts",
-      "readDerivedDocuments"
+      "readDerivedDocuments",
+      "getFencedFileDocument"
     ],
     "guestPolicy": "guest allowed only readOnlyOperations; any mutatingOperations call refused at tool gate and bridge"
   },
@@ -1262,5 +1267,134 @@
       "audit": "structured key lifecycle event kid/op/seq/result only, redacted, no private/public key material logged"
     },
     "policyBinding": "policyDigest hashes stable keyIdRef ring id, not individual kid; kernel: rotating capability kids in ring does not change digest; changing keyIdRef/ring or policy fields requires operator re-approval ApprovalRequired"
+  },
+  "agentFence": {
+    "schema": "emerald-agent-fence/1",
+    "setting": "agentFencePolicy",
+    "configuredBy": "operator/workspace settings; human window admin settings panel/IPC only; never MCP/agent tool arguments or module-supplied policy",
+    "optionality": "absent policy means agents remain unfenced unless operator enables requireFenceForAgents; once a policy applies or strict mode is enabled, malformed/missing/unknown policy fails closed",
+    "policyLayers": {
+      "blanket": "operator-approved policy applied to all agent principals (for example write only under /tests)",
+      "perPrincipal": "operator-approved policy keyed by trusted foundation principal id (sub/actorId), with optional trusted module/transport selectors available in signed claims; agent foundation roles are empty",
+      "requestScoped": "optional narrowing envelope delivered by wrapping an MCP request or by an Emerald-internal tool/event adapter; request constraints may only narrow (intersection) and never widen blanket/perPrincipal policy; fence keys in ordinary business args are refused UnknownField",
+      "effective": "intersection of applicable blanket policy, perPrincipal policy, and requestScoped envelope; default-deny within any applied fence"
+    },
+    "identity": {
+      "source": "trusted invocation handle/PrincipalResolver (foundation sub/actorId, kind, module, transport) plus optional trusted request envelope; never business args or renderer state",
+      "agentKind": "fences apply only to trusted principal kind=agent with a foundation-stable sub/actorId; in-app agent work must invoke with an authenticated agent principal; while fencing is enabled/strict, agent-origin/LLM work without an agent principal fails closed AgentFenceDenied rather than inheriting a human session",
+      "humanUiUnaffected": "human window/operator UI and D-20 human review actions are never constrained by an agent fence, and review approval cannot widen an agent fence"
+    },
+    "enforcement": {
+      "sharedEvaluator": "shared-contracts owns closed fence schema/validation/intersection/digest and pure path/range scope predicates",
+      "gate": "mcp-contract resolves immutable AgentFenceContext from the trusted handle/request envelope and freezes it on ToolGate/ToolContext; checks tool/envelope/identity before handler; reserves fence keys; pre-handler refusal has zero handler/provider/store calls",
+      "moduleHandlers": "module handlers enforce read projection, write/edit/section scope, review-staging lock, and log once; refusal has zero mutation",
+      "bridge": "gnosis-store bridge re-enforces operator blanket/perPrincipal policies (principalIds/modules/transports selectors only) on every store route using authenticated capability claims sub/kind/module/transport; bounded read-only resolution/verification reads are allowed before refusal, zero engine mutation/mutating call; request-scoped narrowing is enforced at gate/handlers and bound to staged review; no foundation claim-schema change required",
+      "noNewProviderPort": "no new canonical provider port; graph projection/section helpers live in code-graph public surface consumed by owning handlers/bridge; CodeStorePort gains optional getFencedFileDocument operation returning shared FencedProjectionView",
+      "reviewApproval": "editor-ui is sole approver and authoritative for approval fence revalidation (D-24) using trusted fence policy provider and stored binding/scope; human window-admin review actions remain unfenced and cannot widen; bridge approval routes remain human-only D-20/D-24 and reject fence fields in bodies/headers"
+    },
+    "readModes": [
+      "whole",
+      "line-ranges",
+      "declaration-signature",
+      "deny"
+    ],
+    "writeModes": [
+      "whole",
+      "section-between-line-anchors",
+      "deny"
+    ],
+    "derivedScopes": [
+      "fact",
+      "derived-document"
+    ],
+    "sectionSemantics": {
+      "anchors": "two stable line-node ids X and Y in the base source graph; open interval strictly between anchors; anchors themselves are immutable",
+      "stability": "code-graph previousGraph reconciliation preserves anchor line-node ids across insertions inside the section; missing/ambiguous/deleted/reordered anchors fail closed with no numeric line fallback",
+      "validation": "sequential edit-operation identity tracking plus final candidate graph diff; every removed/replaced base line must be inside the allowed section and inserts belong strictly between surviving anchors; multiple operations are atomic; stale base revision zero mutation",
+      "newFiles": "section fences do not authorize creating/importing a new file; whole-file explicit write grant required"
+    },
+    "readProjection": {
+      "shape": "dedicated non-authoritative fenced projection view containing only allowed line/signature spans; no disallowed line text, graph names/relations, whole-file export hash, or hidden counts",
+      "default": "default-deny; export/search/refactor/test/fact/attribution tools refuse unless the operation can be scoped inside the fence or has an explicit matching grant; no post-ranking filtering that leaks hidden hits/counts/scores/timing",
+      "signature": "declaration signature span deterministic per code-graph; one-line declaration returns signature column prefix when derivable, otherwise fails closed; unsupported/ambiguous declaration refuses"
+    },
+    "reviewLock": {
+      "staging": "ReviewStageRequest/PendingReview carry closed fence?: AgentFenceReviewBinding and fenceScope?: AgentFenceScopeSnapshot (both required iff active fence; absent unfenced/human). Producers derive from trusted ctx.fence; editor-ui validates binding/scope against trusted current policy provider for actingAgent principal and validates candidate within scope before staging; bus producers cannot widen; zero authority mutation before approval",
+      "approval": "editor-ui re-resolves current operator fence for actingAgent principal, requires stored binding/scope still current (narrowing/revocation/any digest/policy/principal/request change -> stale ConflictError zero mutation), revalidates candidate within fence; human window-admin approval can commit only within fence and cannot widen; bulk approval whole-snapshot fence preflight any fence-invalid/stale item -> ConflictError zero commits",
+      "authority": "D-20 human-window-admin-only review actions remain unchanged and unfenced as reviewer actions; bridge approval routes remain human-only and reject fence fields",
+      "refusalMapping": "missing required binding/scope -> MissingField; malformed/forged/mismatched binding/scope -> InvalidArgument; candidate/scope outside fence -> AgentFenceDenied; current policy narrowing/revocation/digest/principal/request change -> ConflictError"
+    },
+    "policyDigest": "sha256_hex(UTF8(canonicalJsonString({schema,requireFenceForAgents,policies}))) over policies sorted deterministically by scopeKind then policyId, excluding approvedBy/approvedAt; request-scoped envelope digest hashes its closed constraints only; approval/policy fields are never taken from tool args",
+    "refusal": "AgentFenceDenied",
+    "limits": [
+      "MAX_FENCE_POLICIES",
+      "MAX_FENCE_RULES",
+      "MAX_FENCE_RANGES",
+      "MAX_FENCE_REQUEST_BYTES"
+    ],
+    "policySchema": {
+      "snapshot": "{schema:'emerald-agent-fence/1', requireFenceForAgents:boolean, policies:AgentFencePolicy[], policyDigest:string(64 hex), approvedBy:string, approvedAt:ISO-8601} closed object",
+      "policy": "{policyId, policyVersion, scopeKind:'blanket'|'principal', match:{principalIds?, modules?, transports?}, defaultAction:'deny', files:[{projectId, paths?, pathPrefixes?, excludePaths?, read, write}], derived?:[{kind:'fact'|'derived-document', read:'allow'|'deny', write:'allow'|'deny', factKeyPrefix?, documentType?}], requestsAllowed?:boolean} closed object",
+      "read": "{kind:'whole'} | {kind:'line-ranges', ranges:[{startLine,endLine}]} | {kind:'declaration-signature', declarations:[{nodeId?, symbolId?, name?}]} | {kind:'deny'}",
+      "write": "{kind:'whole'} | {kind:'section-between-line-anchors', sections:[{start:{nodeId,textSha256}, end:{nodeId,textSha256}}]} | {kind:'deny'}",
+      "requestEnvelope": "{schema:'emerald-agent-fence/1', files:[same closed file rule subset], derived?:[same closed derived rules], requestId?} closed object; contains constraints only, never principal/authority grants; narrowing intersection only",
+      "derivedRule": "{kind:'fact'|'derived-document', read:'allow'|'deny', write:'allow'|'deny', factKeyPrefix? only for fact, documentType? only for derived-document} closed object"
+    },
+    "settingStorage": "operator-owned Emerald settings snapshot supplied through injected trusted policy provider to mcp-contract gate and gnosis-store bridge (e.g. <userData>/emerald-agent-fence.json mode 0600 written only by human window admin settings/IPC or operator composition); atomic reload/version update; no MCP/agent/module self-grant",
+    "testRunPolicy": "baseline D-30 default-denies emerald.tests.run and emerald.tests.latest for any active fence (AgentFenceDenied before store/snapshot/spawn); no trusted test-run scope tag/field or binder seam exists; derived test-run scope is deferred",
+    "queryPolicy": "baseline D-30 does not add a scoped query predicate to CodeStorePort.query; subset-fenced semantic search refuses AgentFenceDenied before store/provider; existing query allowed only when effective read fence is whole-project and all project docs readable",
+    "reservedArgKeys": [
+      "fence",
+      "agentFence",
+      "requestFence",
+      "fencePolicy",
+      "fencePolicies",
+      "fencePolicySnapshot",
+      "policy",
+      "policies",
+      "policyDigest",
+      "fenceDigest",
+      "scope",
+      "scopes",
+      "readScope",
+      "writeScope",
+      "derivedScope",
+      "requestEnvelope",
+      "envelope",
+      "allowedPaths",
+      "allowedNodes",
+      "allowedProfiles",
+      "anchors",
+      "sections",
+      "read",
+      "write",
+      "paths",
+      "files",
+      "ranges",
+      "guardrails",
+      "guardrail",
+      "readOnly",
+      "writePaths",
+      "requestScope",
+      "scopeTag",
+      "scopeField",
+      "profileIds"
+    ],
+    "fenceDigest": "effective fence digest = sha256_hex(UTF8(canonicalJsonString({policyDigest, requestDigest: requestDigest ?? null}))) exposed as AgentFenceContext.fenceDigest; used for cache partitioning and review binding",
+    "refusalMapping": {
+      "scopeDenial": "AgentFenceDenied",
+      "strictMissingPolicyOrRule": "AgentFenceDenied",
+      "unknownSchemaVersion": "SchemaMismatch",
+      "overLimit": "OversizeInput",
+      "approvalOrDigestMismatch": "ApprovalRequired",
+      "malformedShape": "InvalidArgument/MissingField/UnknownField/ValueOutOfRange/PathInvalid",
+      "anchorSyntax": "InvalidArgument",
+      "anchorMissingAmbiguousDeletedReorderedWrongKind": "AgentFenceDenied",
+      "anchorStaleTextShaOrBaseRevisionHash": "ConflictError",
+      "bindingMissing": "MissingField",
+      "bindingMalformedForgedMismatched": "InvalidArgument",
+      "reviewPolicyChangedNarrowedRevoked": "ConflictError",
+      "reservedArgKey": "UnknownField"
+    }
   }
 }

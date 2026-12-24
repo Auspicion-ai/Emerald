@@ -61,3 +61,4 @@ Source: `strata/canonical/refusals.json`.
 | `RateLimited` | limit | warn | operation budget for the caller or session is exhausted |
 | `OperationUnsupported` | state | warn | feature is unavailable for the selected language, provider, or deployment |
 | `InternalError` | internal | error | unexpected internal failure; never exposes stack traces or raw paths to callers |
+| `AgentFenceDenied` | authority | warn | fenced agent requested a read, projection, write, section, test, derived resource, or request scope outside the effective agent fence |

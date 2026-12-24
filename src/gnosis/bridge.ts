@@ -6,6 +6,8 @@ import { ok, refuse, type CorrelationContext, type Outcome, type RefusalName } f
 import { isPlainObject, validateId, validateProjectPath } from '../shared/emerald/validate.js'
 import { decodeGnosisGraph, encodeGnosisGraph } from '../code-graph/gnosis-codec.js'
 import { validateGraph } from '../code-graph/validate.js'
+import { projectFencedRead, validateFencedSectionEdit } from '../code-graph/fence.js'
+import { evaluateAgentFenceDerivedScope, evaluateAgentFenceFileScope, inactiveAgentFenceContext, resolveAgentFenceContext, type AgentFenceContext, type AgentFencePolicySnapshot } from '../shared/emerald/agent-fence.js'
 import type { SourceFileGraph } from '../code-graph/schema.js'
 import { BridgeAuthState, type BridgeAuthOptions, type ControlConnection, type ModuleAuthContext } from './auth.js'
 import { fromEngineGraph, toEngineGraph, type EngineChangeBatch, type EngineDocument, type EngineFactView, type EngineGraph, type GnosisEngine } from './engine.js'
@@ -18,6 +20,7 @@ export interface GnosisBridgeOptions {
   readonly now?: () => number
   readonly logger?: (event: string, refusal?: string) => void
   readonly maxRate?: number
+  readonly fencePolicy?: AgentFencePolicySnapshot | null
 }
 
 export interface BridgeHandle {
@@ -36,6 +39,7 @@ const ROUTES = [
   '/emerald-store/list-projects',
   '/emerald-store/list-files',
   '/emerald-store/get-file',
+  '/emerald-store/get-fenced-file',
   '/emerald-store/get-files',
   '/emerald-store/read-document-node',
   '/emerald-store/create-source-document',
@@ -61,6 +65,7 @@ const ROUTE_OPERATION: Record<BridgeRoute, string> = {
   '/emerald-store/list-projects': 'listProjects',
   '/emerald-store/list-files': 'listFiles',
   '/emerald-store/get-file': 'getFileDocument',
+  '/emerald-store/get-fenced-file': 'getFencedFileDocument',
   '/emerald-store/get-files': 'getFileDocuments',
   '/emerald-store/read-document-node': 'readDocumentNode',
   '/emerald-store/create-source-document': 'createSourceDocument',
@@ -82,7 +87,8 @@ const RESERVED_TAGS = ['emerald', 'emerald:doc:', 'emerald:project:', 'emerald:p
 const FORBIDDEN_BODY_KEYS = new Set([
   'caller', 'actor', 'authorship', 'principal', 'authority', 'role', 'roles', 'origin', 'actingAgent',
   'action', 'comment', 'filter', 'reviewRequired', 'previewToken', 'requestId', 'correlationId',
-  'aiTier', 'tier', 'minAiTier', 'capability', 'token', 'cookie', 'secret'
+  'aiTier', 'tier', 'minAiTier', 'capability', 'token', 'cookie', 'secret',
+  'fence', 'agentFence', 'requestFence', 'fencePolicy', 'fenceScope', 'readScope', 'writeScope', 'derivedScope'
 ])
 const MANIFEST_TAG = 'emerald:doc:project-manifest'
 const SOURCE_TAG = 'emerald:doc:source-file'
@@ -556,7 +562,51 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     return ok({ doc: updated.value, graph: decoded.value })
   }
 
+  function bridgeFence(ctx: ModuleAuthContext): Outcome<AgentFenceContext> {
+    if (ctx.kind !== 'agent') return ok(inactiveAgentFenceContext())
+    const snapshot = opts.fencePolicy ?? null
+    if (snapshot === null) return ok(inactiveAgentFenceContext())
+    return resolveAgentFenceContext({
+      snapshot,
+      identity: { principalId: ctx.principal, kind: 'agent', module: ctx.module, transport: ctx.transport },
+      tool: '',
+      origin: 'mcp'
+    }, cleanCtx(ctx))
+  }
+
+  async function fenceProjectId(wikiId: string, ctx: ModuleAuthContext): Promise<Outcome<string>> {
+    const m = await manifestForWiki(wikiId, cleanCtx(ctx))
+    if (!m.ok) return m
+    return ok(m.value.manifest.projectId)
+  }
+
+  async function checkFenceReadFile(fence: AgentFenceContext, projectId: string, path: string, ctx: ModuleAuthContext): Promise<Outcome<'whole' | 'projected'>> {
+    const scope = evaluateAgentFenceFileScope(fence, { projectId, path }, cleanCtx(ctx))
+    if (!scope.ok) return scope as Outcome<never>
+    if (!scope.value.active || !scope.value.read || scope.value.read.kind === 'deny') return refuse('AgentFenceDenied', ctx, { field: 'documentId', detail: 'fenced read denied' })
+    return ok(scope.value.read.kind === 'whole' ? 'whole' : 'projected')
+  }
+
+  async function checkFenceWriteFile(fence: AgentFenceContext, projectId: string, path: string, baseGraph: SourceFileGraph | undefined, candidateGraph: SourceFileGraph | undefined, ctx: ModuleAuthContext): Promise<Outcome<true>> {
+    const scope = evaluateAgentFenceFileScope(fence, { projectId, path }, cleanCtx(ctx))
+    if (!scope.ok) return scope as Outcome<never>
+    if (!scope.value.active || !scope.value.write || scope.value.write.kind === 'deny') return refuse('AgentFenceDenied', ctx, { field: 'documentId', detail: 'fenced write denied' })
+    if (scope.value.write.kind === 'whole') return ok(true)
+    if (!baseGraph || !candidateGraph) return refuse('AgentFenceDenied', ctx, { field: 'graph', detail: 'section fence requires base and candidate graph' })
+    const checked = validateFencedSectionEdit({
+      baseGraph,
+      candidateGraph,
+      sections: scope.value.write.sections,
+      correlationId: ctx.correlationId
+    })
+    if (!checked.ok) return checked as Outcome<never>
+    return ok(true)
+  }
+
   async function routeOpenProject(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
+    const fence = bridgeFence(ctx)
+    if (!fence.ok) return fence
+    if (fence.value.active) return refuse('AgentFenceDenied', ctx, { field: 'project', detail: 'fenced project open denied' })
     const c = closed(body, ['projectId', 'name'], ['name'], ctx)
     if (!c.ok) return c
     if (typeof body.name !== 'string' || body.name.length === 0) return refuse('InvalidArgument', ctx, { field: 'name' })
@@ -626,6 +676,9 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
   }
 
   async function routeListProjects(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
+    const fence = bridgeFence(ctx)
+    if (!fence.ok) return fence
+    if (fence.value.active) return refuse('AgentFenceDenied', ctx, { field: 'project', detail: 'fenced project listing denied' })
     const c = closed(body, [], [], ctx)
     if (!c.ok) return c
     const wikis = await opts.engine.listWikis(ctx)
@@ -665,7 +718,19 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
       if (!m.ok) return m
       const repaired = await repairManifestUnlocked(wikiId, ctx)
       if (!repaired.ok) return repaired
-      return ok(repaired.value.manifest.files.map((f) => ({
+      const fence = bridgeFence(ctx)
+      if (!fence.ok) return fence
+      const files = repaired.value.manifest.files
+      if (fence.value.active) {
+        const out = []
+        for (const f of files) {
+          const scope = evaluateAgentFenceFileScope(fence.value, { projectId: m.value.manifest.projectId, path: f.path }, cleanCtx(ctx))
+          if (!scope.ok) return scope as Outcome<never>
+          if (scope.value.active && scope.value.read && scope.value.read.kind !== 'deny') out.push(f)
+        }
+        return ok(out.map((f) => ({ path: f.path, documentId: f.documentId, language: f.language, contentHash: f.contentHash, revision: f.revision })))
+      }
+      return ok(files.map((f) => ({
         path: f.path,
         documentId: f.documentId,
         language: f.language,
@@ -727,9 +792,50 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     if (typeof body.documentId !== 'string' || body.documentId.length === 0) return refuse('InvalidArgument', ctx, { field: 'documentId' })
     const view = await readSourceView(body.documentId, ctx)
     if (!view.ok) return view
+    const fence = bridgeFence(ctx)
+    if (!fence.ok) return fence
+    if (fence.value.active) {
+      const pid = await fenceProjectId(view.value.wikiId, ctx)
+      if (!pid.ok) return pid
+      const mode = await checkFenceReadFile(fence.value, pid.value, view.value.graph.file.path, ctx)
+      if (!mode.ok) return mode
+      if (mode.value !== 'whole') return refuse('AgentFenceDenied', ctx, { subject: body.documentId, field: 'documentId', detail: 'projected read route required' })
+    }
     const { wikiId: _wikiId, ...rest } = view.value
     void _wikiId
     return ok(rest)
+  }
+
+  async function routeGetFencedFile(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
+    const c = closed(body, ['documentId'], ['documentId'], ctx)
+    if (!c.ok) return c
+    if (typeof body.documentId !== 'string' || body.documentId.length === 0) return refuse('InvalidArgument', ctx, { field: 'documentId' })
+    const view = await readSourceView(body.documentId, ctx)
+    if (!view.ok) return view
+    const fence = bridgeFence(ctx)
+    if (!fence.ok) return fence
+    if (!fence.value.active) return refuse('AgentFenceDenied', ctx, { field: 'documentId', detail: 'fenced projection route requires active fence' })
+    const pid = await fenceProjectId(view.value.wikiId, ctx)
+    if (!pid.ok) return pid
+    const scope = evaluateAgentFenceFileScope(fence.value, { projectId: pid.value, path: view.value.graph.file.path }, cleanCtx(ctx))
+    if (!scope.ok) return scope as Outcome<never>
+    if (!scope.value.active || !scope.value.read || scope.value.read.kind === 'deny') return refuse('AgentFenceDenied', ctx, { subject: body.documentId, field: 'documentId', detail: 'fenced read denied' })
+    const readRule = scope.value.read
+    const fscope = readRule.kind === 'whole' ? { kind: 'whole' as const }
+      : readRule.kind === 'line-ranges' ? { kind: 'line-ranges' as const, ranges: readRule.ranges }
+        : readRule.kind === 'declaration-signature' ? { kind: 'declaration-signature' as const, declarations: readRule.declarations }
+          : { kind: 'deny' as const }
+    const projected = projectFencedRead({
+      graph: view.value.graph,
+      scope: fscope,
+      policyDigest: fence.value.policyDigest ?? '0'.repeat(64),
+      ...(fence.value.fenceDigest !== undefined ? { fenceDigest: fence.value.fenceDigest } : {}),
+      documentId: view.value.documentId,
+      revision: view.value.revision,
+      correlationId: ctx.correlationId
+    })
+    if (!projected.ok) return projected as Outcome<never>
+    return ok(projected.value)
   }
 
   async function routeGetFiles(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
@@ -739,10 +845,19 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     if (body.documentIds.length === 0) return refuse('InvalidArgument', ctx, { field: 'documentIds', detail: 'at least one documentId required' })
     if (body.documentIds.length > limitValue('MAX_PROJECT_FILES')) return refuse('OversizeInput', ctx, { field: 'documentIds', detail: 'documentIds exceeds MAX_PROJECT_FILES' })
     const out: unknown[] = []
+    const fence = bridgeFence(ctx)
+    if (!fence.ok) return fence
     for (const id of body.documentIds) {
       if (typeof id !== 'string' || id.length === 0) return refuse('InvalidArgument', ctx, { field: 'documentIds' })
       const view = await readSourceView(id, ctx)
       if (!view.ok) return view
+      if (fence.value.active) {
+        const pid = await fenceProjectId(view.value.wikiId, ctx)
+        if (!pid.ok) return pid
+        const mode = await checkFenceReadFile(fence.value, pid.value, view.value.graph.file.path, ctx)
+        if (!mode.ok) return mode
+        if (mode.value !== 'whole') return refuse('AgentFenceDenied', ctx, { subject: id, field: 'documentIds', detail: 'bulk fenced projection unsupported' })
+      }
       const { wikiId: _wikiId, ...rest } = view.value
       void _wikiId
       out.push(rest)
@@ -761,6 +876,19 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     const doc = docRes.value
     if (typeof body.wikiId === 'string' && doc.wikiId !== body.wikiId) {
       return refuse('DocumentNotFound', ctx, { subject: doc.documentId, field: 'wikiId', detail: 'document outside target wiki' })
+    }
+    const fence = bridgeFence(ctx)
+    if (!fence.ok) return fence
+    if (fence.value.active) {
+      if (!doc.tags.includes(SOURCE_TAG)) return refuse('AgentFenceDenied', ctx, { subject: doc.documentId, field: 'documentId', detail: 'fenced document-node read denied' })
+      const pid = await fenceProjectId(doc.wikiId, ctx)
+      if (!pid.ok) return pid
+      if (!doc.graph) return refuse('AgentFenceDenied', ctx, { subject: doc.documentId, field: 'documentId', detail: 'fenced document-node read denied' })
+      const decoded = decodeGnosisGraph({ documentId: doc.documentId, graph: fromEngineGraph(doc.documentId, doc.graph), correlationId: ctx.correlationId })
+      if (!decoded.ok) return refuse(decoded.refusal.name, ctx, { subject: doc.documentId, detail: decoded.refusal.detail })
+      const mode = await checkFenceReadFile(fence.value, pid.value, decoded.value.file.path, ctx)
+      if (!mode.ok) return mode
+      if (mode.value !== 'whole') return refuse('AgentFenceDenied', ctx, { subject: doc.documentId, field: 'documentId', detail: 'fenced document-node read denied' })
     }
     if (!doc.graph || !Array.isArray(doc.graph.nodes) || !Array.isArray(doc.graph.edges)) return refuse('GraphInvalid', ctx, { subject: doc.documentId, detail: 'document graph missing' })
     const nodes = doc.graph.nodes
@@ -792,6 +920,13 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     if (!pid.ok) return refuse(pid.refusal.name, ctx, { field: 'projectId' })
     const pathCheck = validateProjectPath(body.path, ctx)
     if (!pathCheck.ok) return refuse(pathCheck.refusal.name, ctx, { field: 'path', detail: pathCheck.refusal.detail })
+    const createFence = bridgeFence(ctx)
+    if (!createFence.ok) return createFence
+    if (createFence.value.active) {
+      const scope = evaluateAgentFenceFileScope(createFence.value, { projectId: pid.value, path: pathCheck.value }, cleanCtx(ctx))
+      if (!scope.ok) return scope as Outcome<never>
+      if (!scope.value.active || !scope.value.write || scope.value.write.kind !== 'whole') return refuse('AgentFenceDenied', ctx, { field: 'path', detail: 'fenced create requires whole-file write grant' })
+    }
     const pathHash = hashHex(pathCheck.value)
     const projectTag = `emerald:project:${pid.value}`
     const pathTag = `emerald:path:${pathHash}`
@@ -872,6 +1007,15 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     const manifestLookup = await manifestForWiki(first.value.wikiId, ctx)
     if (!manifestLookup.ok) return manifestLookup
     const pid = manifestLookup.value.manifest.projectId
+    const deleteFence = bridgeFence(ctx)
+    if (!deleteFence.ok) return deleteFence
+    if (deleteFence.value.active) {
+      const entry = manifestLookup.value.manifest.files.find((f) => f.documentId === documentId)
+      if (!entry) return refuse('AgentFenceDenied', ctx, { subject: documentId, field: 'documentId', detail: 'fenced delete target not in manifest' })
+      const scope = evaluateAgentFenceFileScope(deleteFence.value, { projectId: pid, path: entry.path }, cleanCtx(ctx))
+      if (!scope.ok) return scope as Outcome<never>
+      if (!scope.value.active || !scope.value.write || scope.value.write.kind !== 'whole') return refuse('AgentFenceDenied', ctx, { subject: documentId, field: 'documentId', detail: 'fenced delete requires whole-file write grant' })
+    }
     return await locks.with(pid, async () => {
       const current = await readSourceTarget(documentId, ctx)
       if (!current.ok) return current
@@ -970,6 +1114,13 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
       if (!manifest.ok) return manifest
       const files = [...manifest.value.manifest.files]
       const entryPath = validated.value.graph.file.path
+      const commitFence = bridgeFence(ctx)
+      if (!commitFence.ok) return commitFence
+      if (commitFence.value.active) {
+        if (!current.value.graph) return refuse('AgentFenceDenied', ctx, { subject: documentId, field: 'graph', detail: 'fenced commit target graph missing' })
+        const checked = await checkFenceWriteFile(commitFence.value, pid, entryPath, current.value.graph, validated.value.graph, ctx)
+        if (!checked.ok) return checked as Outcome<never>
+      }
       const existingIdx = files.findIndex((f) => f.documentId === documentId)
       if (existingIdx >= 0 && files[existingIdx]!.path !== entryPath) {
         return refuse('ConflictError', ctx, { subject: documentId, field: 'path', detail: 'graph path differs from manifest path' })
@@ -1156,6 +1307,12 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
       }
       if (!existing && m.value.manifest.files.some((f) => f.path === op.graph.file.path)) {
         return refuse('ConflictError', ctx, { subject: op.documentId, field: `operations/${i}/graph/path`, detail: 'manifest path already bound to another document' })
+      }
+      const batchFence = bridgeFence(ctx)
+      if (!batchFence.ok) return batchFence
+      if (batchFence.value.active) {
+        const checked = await checkFenceWriteFile(batchFence.value, m.value.manifest.projectId, op.graph.file.path, current.value.graph, op.graph, ctx)
+        if (!checked.ok) return checked as Outcome<never>
       }
       const wire = encodeGnosisGraph({ graph: op.graph, documentId: op.documentId, correlationId: ctx.correlationId })
       if (!wire.ok) return refuse(wire.refusal.name, ctx, { subject: op.documentId, detail: wire.refusal.detail })
@@ -1592,6 +1749,13 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
   }
 
   async function routeReadFacts(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
+    const factsFence = bridgeFence(ctx)
+    if (!factsFence.ok) return factsFence
+    if (factsFence.value.active) {
+      const allowed = evaluateAgentFenceDerivedScope(factsFence.value, { kind: 'fact', access: 'read' }, cleanCtx(ctx))
+      if (!allowed.ok) return allowed as Outcome<never>
+      if (!allowed.value.allowed) return refuse('AgentFenceDenied', ctx, { field: 'facts', detail: 'fenced fact read denied' })
+    }
     const c = closed(body, ['wikiId', 'factKey', 'prefix', 'limit', 'offset'], ['wikiId'], ctx)
     if (!c.ok) return c
     if (typeof body.wikiId !== 'string' || body.wikiId.length === 0) return refuse('InvalidArgument', ctx, { field: 'wikiId' })
@@ -1628,6 +1792,9 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
   }
 
   async function routeQuery(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
+    const queryFence = bridgeFence(ctx)
+    if (!queryFence.ok) return queryFence
+    if (queryFence.value.active) return refuse('AgentFenceDenied', ctx, { field: 'query', detail: 'fenced query is default-denied' })
     const c = closed(body, ['query', 'mode', 'topK', 'filters'], ['query', 'mode', 'topK'], ctx)
     if (!c.ok) return c
     if (typeof body.query !== 'string' || body.query.length === 0 || body.query.length > limitValue('MAX_SEARCH_QUERY_CHARS')) {
@@ -1671,6 +1838,13 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
   }
 
   async function routeWriteDerived(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
+    const writeDerivedFence = bridgeFence(ctx)
+    if (!writeDerivedFence.ok) return writeDerivedFence
+    if (writeDerivedFence.value.active) {
+      const allowed = evaluateAgentFenceDerivedScope(writeDerivedFence.value, { kind: 'derived-document', access: 'write', documentType: 'test-run' }, cleanCtx(ctx))
+      if (!allowed.ok) return allowed as Outcome<never>
+      if (!allowed.value.allowed) return refuse('AgentFenceDenied', ctx, { field: 'derived', detail: 'fenced derived write denied' })
+    }
     const c = closed(body, ['wikiId', 'documentType', 'title', 'tags', 'payload'], ['wikiId', 'documentType', 'title', 'tags', 'payload'], ctx)
     if (!c.ok) return c
     if (typeof body.wikiId !== 'string' || body.wikiId.length === 0 || body.documentType !== 'test-run' || typeof body.title !== 'string' || typeof body.payload !== 'string') {
@@ -1754,6 +1928,13 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
   }
 
   async function routeReadDerived(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
+    const readDerivedFence = bridgeFence(ctx)
+    if (!readDerivedFence.ok) return readDerivedFence
+    if (readDerivedFence.value.active) {
+      const allowed = evaluateAgentFenceDerivedScope(readDerivedFence.value, { kind: 'derived-document', access: 'read', documentType: 'test-run' }, cleanCtx(ctx))
+      if (!allowed.ok) return allowed as Outcome<never>
+      if (!allowed.value.allowed) return refuse('AgentFenceDenied', ctx, { field: 'derived', detail: 'fenced derived read denied' })
+    }
     const c = closed(body, ['wikiId', 'documentType', 'tags', 'limit', 'offset'], ['wikiId', 'documentType'], ctx)
     if (!c.ok) return c
     if (typeof body.wikiId !== 'string' || body.wikiId.length === 0 || body.documentType !== 'test-run') return refuse('InvalidArgument', ctx, { field: 'body' })
@@ -1802,6 +1983,9 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
   }
 
   async function routeChanges(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
+    const changesFence = bridgeFence(ctx)
+    if (!changesFence.ok) return changesFence
+    if (changesFence.value.active) return refuse('AgentFenceDenied', ctx, { field: 'changes', detail: 'fenced change feed is default-denied' })
     const c = closed(body, ['cursor', 'limit'], [], ctx)
     if (!c.ok) return c
     if (body.cursor !== undefined && (typeof body.cursor !== 'string' || !/^(0|[1-9][0-9]{0,15})$/.test(body.cursor))) return refuse('InvalidArgument', ctx, { field: 'cursor' })
@@ -1878,6 +2062,7 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
       case '/emerald-store/list-projects': return routeListProjects(body, ctx)
       case '/emerald-store/list-files': return routeListFiles(body, ctx)
       case '/emerald-store/get-file': return routeGetFile(body, ctx)
+      case '/emerald-store/get-fenced-file': return routeGetFencedFile(body, ctx)
       case '/emerald-store/get-files': return routeGetFiles(body, ctx)
       case '/emerald-store/read-document-node': return routeReadDocumentNode(body, ctx)
       case '/emerald-store/create-source-document': return routeCreateSourceDocument(body, ctx)

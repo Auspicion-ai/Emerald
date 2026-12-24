@@ -33,6 +33,10 @@ export interface SourceView {
   readonly totalLines: number
   readonly hasMore: boolean
   readonly exportSha256: string
+  readonly fenced?: boolean
+  readonly visibleRanges?: ReadonlyArray<{ readonly startLine: number; readonly endLine: number }>
+  readonly projectionHash?: string
+  readonly policyDigest?: string
 }
 
 const DEFAULT_CTX: CorrelationContext = { correlationId: 'viewport' }

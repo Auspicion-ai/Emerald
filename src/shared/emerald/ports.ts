@@ -7,6 +7,8 @@ import type {
   Outcome
 } from './result.js'
 import type { ReviewActingAgent } from './review.js'
+import type { AgentFenceContext, AgentFencePolicySnapshot, AgentFenceRequestEnvelope, AgentFenceReviewBinding, AgentFenceScopeSnapshot } from './agent-fence.js'
+export type { AgentFenceContext, AgentFencePolicySnapshot, AgentFenceRequestEnvelope, AgentFenceReviewBinding, AgentFenceScopeSnapshot } from './agent-fence.js'
 export type { GraphNodeKind, OntologyNodeType, GnosisBaseNodeKind } from './canonical.js'
 export type { OntologyAssignment } from './graph.js'
 
@@ -219,12 +221,18 @@ export interface ReadDerivedDocumentsInput extends CorrelationContext {
   readonly limit?: number
   readonly offset?: number
 }
+export interface FencedProjectionLine { readonly lineId: string; readonly line: number; readonly text: string }
+export interface FencedProjectionFragment { readonly fragmentId: string; readonly lineId: string; readonly line: number; readonly startColumn: number; readonly endColumn: number; readonly text: string; readonly kind: 'line' | 'signature' | 'signature-prefix' }
+export interface FencedProjectionToken { readonly lineId: string; readonly line: number; readonly startColumn: number; readonly endColumn: number; readonly tokenKind: string; readonly text: string }
+export interface FencedProjectionDeclarationHeader { readonly declarationId: string; readonly symbolId: string; readonly name: string; readonly declarationKind: string; readonly startLine: number; readonly startColumn: number; readonly endLine: number; readonly endColumn: number; readonly shape: 'one-line-prefix' | 'one-line-full' | 'multirow' }
+export interface FencedProjectionView { readonly projection: 'fenced-graph-projection'; readonly nonAuthoritative: true; readonly sourceSchema: 'emerald-code-graph/1'; readonly documentId?: string; readonly revision?: number; readonly file: { readonly path: string; readonly language: string }; readonly mode: 'whole' | 'line-ranges' | 'declaration-signature'; readonly lines: readonly FencedProjectionLine[]; readonly fragments: readonly FencedProjectionFragment[]; readonly tokens: readonly FencedProjectionToken[]; readonly declarations: readonly FencedProjectionDeclarationHeader[]; readonly policyDigest: string; readonly fenceDigest?: string; readonly projectionHash: string }
 export interface CodeStorePort {
   openProject(input: OpenProjectInput): Promise<Outcome<ProjectHandle>>
   getProject(input: { readonly projectId: string; readonly correlationId: string }): Promise<Outcome<ProjectHandle>>
   listProjects(input: { readonly correlationId: string }): Promise<Outcome<readonly ProjectSummary[]>>
   listFiles(input: ListFilesInput): Promise<Outcome<readonly FileSummary[]>>
   getFileDocument(input: GetFileInput): Promise<Outcome<FileDocumentView>>
+  getFencedFileDocument?(input: GetFileInput): Promise<Outcome<FencedProjectionView>>
   getFileDocuments(input: { readonly documentIds: readonly string[]; readonly correlationId: string }): Promise<Outcome<readonly FileDocumentView[]>>
   readDocumentNode(input: { readonly documentId: string; readonly nodeId?: string; readonly wikiId?: string; readonly correlationId: string }): Promise<Outcome<DocumentNodeView>>
   createSourceDocument(input: CreateSourceDocumentInput): Promise<Outcome<{ readonly documentId: string; readonly revision: number; readonly status: 'created' | 'reconciled' }>>
@@ -532,6 +540,7 @@ export interface ToolContext {
   readonly sessionId?: string
   readonly origin: ChangeOrigin
   readonly review: ReviewGateMetadata
+  readonly fence?: AgentFenceContext
   readonly correlationId: string
   readonly requestId?: string
   readonly tool: string
@@ -554,6 +563,7 @@ export interface ToolInvocation {
   readonly origin: ChangeOrigin
   readonly correlationId?: string
   readonly requestId?: string
+  readonly requestFence?: AgentFenceRequestEnvelope
 }
 export interface ToolGate {
   readonly tool: string
@@ -567,12 +577,14 @@ export interface ToolGate {
   readonly sessionId?: string
   readonly origin: ChangeOrigin
   readonly review: ReviewGateMetadata
+  readonly fence?: AgentFenceContext
   readonly correlationId: string
   readonly requestId?: string
   readonly normalizedArgs: Readonly<Record<string, unknown>>
 }
 export interface PrincipalResolver {
   resolve(handle: InvocationHandle, ctx: { readonly tool: string; readonly uiAction?: string }): Outcome<unknown>
+  resolveFence?(input: { readonly handle: InvocationHandle; readonly tool: string; readonly origin: ChangeOrigin; readonly snapshot: AgentFencePolicySnapshot | null; readonly requestEnvelope?: unknown; readonly rawRequestBytes?: number }): Outcome<AgentFenceContext>
 }
 export interface ModuleToolDeclaration {
   readonly moduleName: string

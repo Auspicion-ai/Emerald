@@ -34,6 +34,8 @@ import {
 } from '../../shared/emerald/review.js'
 import { isPlainObject, validateId, validateProjectPath } from '../../shared/emerald/validate.js'
 import type { SourceFileGraph, SymbolEntry } from '../../code-graph/schema.js'
+import { projectFencedRead, validateFencedSectionEdit, type FenceReadScope } from '../../code-graph/fence.js'
+import { evaluateAgentFenceFileScope, inactiveAgentFenceContext, toAgentFenceReviewBinding, type AgentFenceContext, type AgentFencePolicySnapshot, type AgentFenceScopeSnapshot } from '../../shared/emerald/agent-fence.js'
 import {
   addDraftOperation,
   applyEditOperations,
@@ -188,6 +190,7 @@ export interface EmeraldEditorModuleDeps {
     readonly uiRender?: (nodeId?: string) => string | false | void
     readonly reviewExpire?: (review: PendingReview) => boolean
   }
+  readonly fencePolicy?: AgentFencePolicySnapshot | null
 }
 
 const RESERVED_ARG_KEYS = new Set([
@@ -256,6 +259,15 @@ function normalizeText(text: string): string {
 
 function sortStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
+}
+function fenceOf(ctx: unknown): AgentFenceContext {
+  const f = (ctx as { fence?: AgentFenceContext } | undefined)?.fence
+  return f && f.active ? f : inactiveAgentFenceContext()
+}
+
+function projectIdFromDoc(doc: { readonly tags?: readonly string[] } | undefined): string | undefined {
+  const tag = doc?.tags?.find((t) => t.startsWith('project:'))
+  return tag ? tag.slice('project:'.length) : undefined
 }
 
 const RESERVED_TAG_PREFIXES = ['emerald', 'emerald:doc:', 'emerald:project:', 'emerald:path:', 'emerald:nonce:']
@@ -332,7 +344,8 @@ export class EmeraldEditorModule {
       clock: deps.clock,
       ids: deps.ids,
       ...(deps.feedback ? { feedback: deps.feedback } : {}),
-      ...(deps.limits ? { limits: deps.limits } : {})
+      ...(deps.limits ? { limits: deps.limits } : {}),
+      ...(deps.fencePolicy !== undefined ? { fencePolicy: deps.fencePolicy } : {})
     })
   }
 
@@ -627,6 +640,7 @@ export class EmeraldEditorModule {
 
   async openProject(args: unknown, ctx: EditorToolContext): Promise<Outcome<ProjectHandle>> {
     const cctx = ctxOf(ctx)
+    if (fenceOf(ctx).active) return this.finish('open-project', cctx, this.fail('AgentFenceDenied', cctx, { field: '/project', detail: 'fenced project open is default-denied' }))
     const result = await this.openProjectImpl(args, cctx)
     return this.finish('open-project', cctx, result, { infoDetail: 'project opened', subject: result.ok ? result.value.projectId : undefined })
   }
@@ -670,6 +684,7 @@ export class EmeraldEditorModule {
 
   async listProjects(args: unknown, ctx: EditorToolContext): Promise<Outcome<readonly ProjectSummary[]>> {
     const cctx = ctxOf(ctx)
+    if (fenceOf(ctx).active) return this.finish('list-projects', cctx, this.fail('AgentFenceDenied', cctx, { field: '/project', detail: 'fenced project listing is default-denied' }))
     const result = await this.listProjectsImpl(args, cctx)
     return this.finish('list-projects', cctx, result)
   }
@@ -686,7 +701,7 @@ export class EmeraldEditorModule {
 
   async readGraph(args: unknown, ctx: EditorToolContext): Promise<Outcome<FileGraphView>> {
     const cctx = ctxOf(ctx)
-    const result = await this.readGraphImpl(args, cctx)
+    const result = await this.readGraphImpl(args, cctx, fenceOf(ctx))
     return this.finish('read-graph', cctx, result)
   }
 
@@ -741,7 +756,7 @@ export class EmeraldEditorModule {
     }
   }
 
-  private async readGraphImpl(args: unknown, ctx: CorrelationContext): Promise<Outcome<FileGraphView>> {
+  private async readGraphImpl(args: unknown, ctx: CorrelationContext, fence: AgentFenceContext = inactiveAgentFenceContext()): Promise<Outcome<FileGraphView>> {
     try {
       const closed = this.validateClosedArgs(args, ['documentId'], ['documentId'], ctx)
       if (!closed.ok) return closed
@@ -751,6 +766,13 @@ export class EmeraldEditorModule {
       if (!doc.ok) return doc
       if (doc.value.graph.documentType !== 'source-file') {
         return this.fail('GraphInvalid', ctx, { subject: documentId.value, field: '/graph/documentType', detail: 'document is not a source-file graph' })
+      }
+      if (fence.active) {
+        const pid = projectIdFromDoc(doc.value) ?? (await this.resolveProjectIdForDocument(documentId.value, ctx)) ?? this.activeProject?.projectId
+        if (!pid) return this.fail('AgentFenceDenied', ctx, { subject: documentId.value, field: '/documentId', detail: 'fenced agent document project cannot be resolved' })
+        const scope = evaluateAgentFenceFileScope(fence, { projectId: pid, path: doc.value.graph.file.path }, ctx)
+        if (!scope.ok) return scope as Outcome<never>
+        if (!scope.value.active || scope.value.read?.kind !== 'whole') return this.fail('AgentFenceDenied', ctx, { subject: documentId.value, field: '/documentId', detail: 'fenced graph read denied' })
       }
       const validated = this.deps.graph.validateGraph({ graph: doc.value.graph, correlationId: ctx.correlationId })
       if (!validated.ok) return validated
@@ -762,11 +784,11 @@ export class EmeraldEditorModule {
 
   async readSource(args: unknown, ctx: EditorToolContext): Promise<Outcome<SourceView>> {
     const cctx = ctxOf(ctx)
-    const result = await this.readSourceImpl(args, cctx)
+    const result = await this.readSourceImpl(args, cctx, fenceOf(ctx))
     return this.finish('read-source', cctx, result)
   }
 
-  private async readSourceImpl(args: unknown, ctx: CorrelationContext): Promise<Outcome<SourceView>> {
+  private async readSourceImpl(args: unknown, ctx: CorrelationContext, fence: AgentFenceContext = inactiveAgentFenceContext()): Promise<Outcome<SourceView>> {
     try {
       const closed = this.validateClosedArgs(args, ['documentId', 'startLine', 'endLine'], ['documentId'], ctx)
       if (!closed.ok) return closed
@@ -782,6 +804,40 @@ export class EmeraldEditorModule {
       if (!validated.ok) return validated
       const compiled = this.deps.graph.compileExport({ graph: validated.value.graph, revision: doc.value.revision, correlationId: ctx.correlationId })
       if (!compiled.ok) return compiled
+      if (fence.active) {
+        const pid = projectIdFromDoc(doc.value) ?? (await this.resolveProjectIdForDocument(documentId.value, ctx)) ?? this.activeProject?.projectId
+        if (!pid) return this.fail('AgentFenceDenied', ctx, { subject: documentId.value, field: '/documentId', detail: 'fenced agent document project cannot be resolved' })
+        const scope = evaluateAgentFenceFileScope(fence, { projectId: pid, path: validated.value.graph.file.path }, ctx)
+        if (!scope.ok) return scope as Outcome<never>
+        if (!scope.value.active || !scope.value.read) return this.fail('AgentFenceDenied', ctx, { subject: documentId.value, field: '/documentId', detail: 'fenced source read denied' })
+        const readRule = scope.value.read
+        let fscope: FenceReadScope
+        if (readRule.kind === 'whole') fscope = { kind: 'whole' }
+        else if (readRule.kind === 'line-ranges') fscope = { kind: 'line-ranges', ranges: readRule.ranges }
+        else if (readRule.kind === 'declaration-signature') fscope = { kind: 'declaration-signature', declarations: readRule.declarations }
+        else fscope = { kind: 'deny' }
+        const projected = projectFencedRead({ graph: validated.value.graph, scope: fscope, policyDigest: fence.policyDigest ?? '0'.repeat(64), ...(fence.fenceDigest !== undefined ? { fenceDigest: fence.fenceDigest } : {}), documentId: documentId.value, revision: doc.value.revision, correlationId: ctx.correlationId })
+        if (!projected.ok) return projected as Outcome<never>
+        const visibleRanges = readRule.kind === 'line-ranges' ? readRule.ranges.map((r) => ({ startLine: r.startLine, endLine: r.endLine })) : undefined
+        const lines: EditorLine[] = projected.value.fragments.map((f) => ({ line: f.line, text: f.text, blockId: null, declarationIds: [], invocationIds: [] }))
+        const tokens = lines.map(() => [])
+        const tokenRows = lines.map((l) => ({ line: l.line, tokens: [] }))
+        return ok({
+          documentId: doc.value.documentId,
+          revision: doc.value.revision,
+          path: validated.value.graph.file.path,
+          lines,
+          tokens,
+          tokenRows,
+          totalLines: lines.length,
+          hasMore: false,
+          exportSha256: projected.value.projectionHash,
+          fenced: true,
+          ...(visibleRanges !== undefined ? { visibleRanges } : {}),
+          projectionHash: projected.value.projectionHash,
+          ...(fence.policyDigest !== undefined ? { policyDigest: fence.policyDigest } : {})
+        })
+      }
       const graphLines = buildEditorLines(validated.value.graph)
       const totalLines = graphLines.length
       let startLine = 1
@@ -850,11 +906,11 @@ export class EmeraldEditorModule {
 
   async exportFile(args: unknown, ctx: EditorToolContext): Promise<Outcome<CompiledExport>> {
     const cctx = ctxOf(ctx)
-    const result = await this.exportFileImpl(args, cctx)
+    const result = await this.exportFileImpl(args, cctx, fenceOf(ctx))
     return this.finish('export-file', cctx, result)
   }
 
-  private async exportFileImpl(args: unknown, ctx: CorrelationContext): Promise<Outcome<CompiledExport>> {
+  private async exportFileImpl(args: unknown, ctx: CorrelationContext, fence: AgentFenceContext = inactiveAgentFenceContext()): Promise<Outcome<CompiledExport>> {
     try {
       const closed = this.validateClosedArgs(args, ['documentId'], ['documentId'], ctx)
       if (!closed.ok) return closed
@@ -862,6 +918,13 @@ export class EmeraldEditorModule {
       if (!documentId.ok) return documentId
       const doc = await this.deps.store.getFileDocument({ documentId: documentId.value, correlationId: ctx.correlationId })
       if (!doc.ok) return doc
+      if (fence.active) {
+        const pid = projectIdFromDoc(doc.value) ?? (await this.resolveProjectIdForDocument(documentId.value, ctx)) ?? this.activeProject?.projectId
+        if (!pid) return this.fail('AgentFenceDenied', ctx, { subject: documentId.value, field: '/documentId', detail: 'fenced agent project cannot be resolved' })
+        const scope = evaluateAgentFenceFileScope(fence, { projectId: pid, path: doc.value.graph.file.path }, ctx)
+        if (!scope.ok) return scope as Outcome<never>
+        if (!scope.value.active || scope.value.read?.kind !== 'whole') return this.fail('AgentFenceDenied', ctx, { subject: documentId.value, field: '/documentId', detail: 'fenced export requires whole-file read scope' })
+      }
       return this.deps.graph.compileExport({ graph: doc.value.graph, revision: doc.value.revision, correlationId: ctx.correlationId })
     } catch {
       return this.fail('InternalError', ctx, { subject: 'document', detail: 'export failed' })
@@ -870,12 +933,13 @@ export class EmeraldEditorModule {
 
   async findSymbol(args: unknown, ctx: EditorToolContext): Promise<Outcome<SymbolHit[]>> {
     const cctx = ctxOf(ctx)
-    const result = await this.findSymbolImpl(args, cctx)
+    const result = await this.findSymbolImpl(args, cctx, fenceOf(ctx))
     return this.finish('find-symbol', cctx, result)
   }
 
-  private async findSymbolImpl(args: unknown, ctx: CorrelationContext): Promise<Outcome<SymbolHit[]>> {
+  private async findSymbolImpl(args: unknown, ctx: CorrelationContext, fence: AgentFenceContext = inactiveAgentFenceContext()): Promise<Outcome<SymbolHit[]>> {
     try {
+      if (fence.active) return this.fail('AgentFenceDenied', ctx, { subject: 'symbol', field: '/query', detail: 'fenced symbol search is default-denied' })
       const closed = this.validateClosedArgs(args, ['documentId', 'query', 'kind'], ['query'], ctx)
       if (!closed.ok) return closed
       const a = closed.value
@@ -1029,7 +1093,21 @@ export class EmeraldEditorModule {
           tool,
           correlationId: cctx.correlationId
         }
+    const stageFence = fenceOf(ctx)
+    let fence: ReviewStageRequest['fence']
+    let fenceScope: AgentFenceScopeSnapshot | undefined
+    if (stageFence.active) {
+      const binding = toAgentFenceReviewBinding(stageFence)
+      fence = binding
+      const files = [
+        ...stageFence.policies.flatMap((p) => p.files),
+        ...(stageFence.envelope?.files ?? [])
+      ]
+      fenceScope = { files, derived: [...stageFence.derived] }
+    }
     const request: ReviewStageRequest = {
+      ...(fence !== undefined ? { fence } : {}),
+      ...(fenceScope !== undefined ? { fenceScope } : {}),
       projectId: input.projectId,
       origin: ctx.origin,
       actingAgent,
@@ -1085,6 +1163,20 @@ export class EmeraldEditorModule {
       }
       const currentValidated = this.deps.graph.validateGraph({ graph: current.value.graph, correlationId: cctx.correlationId })
       if (!currentValidated.ok) return currentValidated
+      const saveFence = fenceOf(ctx)
+      let saveWriteMode: 'whole' | 'sections' | undefined
+      let saveSections: ReadonlyArray<{ readonly start: { readonly nodeId: string; readonly textSha256: string }; readonly end: { readonly nodeId: string; readonly textSha256: string } }> = []
+      if (saveFence.active) {
+        const pid = projectIdFromDoc(current.value) ?? (await this.resolveProjectIdForDocument(documentId.value, cctx)) ?? this.activeProject?.projectId
+        if (!pid) return this.fail('AgentFenceDenied', cctx, { subject: documentId.value, field: '/documentId', detail: 'fenced agent project cannot be resolved' })
+        const scope = evaluateAgentFenceFileScope(saveFence, { projectId: pid, path: currentValidated.value.graph.file.path }, cctx)
+        if (!scope.ok) return scope as Outcome<never>
+        if (!scope.value.active || !scope.value.write || scope.value.write.kind === 'deny') {
+          return this.fail('AgentFenceDenied', cctx, { subject: documentId.value, field: '/documentId', detail: 'fenced write denied' })
+        }
+        if (scope.value.write.kind === 'whole') saveWriteMode = 'whole'
+        else { saveWriteMode = 'sections'; saveSections = scope.value.write.sections }
+      }
       const currentCompiled = this.deps.graph.compileExport({
         graph: currentValidated.value.graph,
         revision: current.value.revision,
@@ -1128,6 +1220,17 @@ export class EmeraldEditorModule {
         correlationId: cctx.correlationId
       })
       if (!candidateCompiled.ok) return candidateCompiled
+      if (saveFence.active && saveWriteMode === 'sections') {
+        const validatedSection = validateFencedSectionEdit({
+          baseGraph: currentValidated.value.graph,
+          baseRevision: current.value.revision,
+          expectedBaseGraphHash: currentValidated.value.graphHash,
+          candidateGraph: candidateValidated.value.graph,
+          sections: saveSections,
+          correlationId: cctx.correlationId
+        })
+        if (!validatedSection.ok) return validatedSection as Outcome<never>
+      }
 
       // Review Required staging branch (D-19/D-23) before any authority write.
       const saveReviewRequested =
@@ -1417,6 +1520,14 @@ export class EmeraldEditorModule {
       }
       const pathCheck = validateProjectPath(a.path, cctx)
       if (!pathCheck.ok) return this.fail(pathCheck.refusal.name, cctx, { field: '/path', detail: pathCheck.refusal.detail })
+      const importFence = fenceOf(ctx)
+      if (importFence.active) {
+        const scope = evaluateAgentFenceFileScope(importFence, { projectId: projectId.value, path: pathCheck.value }, cctx)
+        if (!scope.ok) return scope as Outcome<never>
+        if (!scope.value.active || !scope.value.write || scope.value.write.kind !== 'whole') {
+          return this.fail('AgentFenceDenied', cctx, { subject: pathCheck.value, field: '/path', detail: 'fenced import requires whole-file write grant' })
+        }
+      }
       if (a.language !== undefined && (typeof a.language !== 'string' || a.language.length === 0 || a.language.length > 32)) {
         return this.fail('InvalidArgument', cctx, { field: '/language' })
       }

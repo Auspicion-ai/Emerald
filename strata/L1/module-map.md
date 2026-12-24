@@ -53,6 +53,7 @@ Foundation's own `menus`, `workspace`, and `tiles` modules remain foundation-own
 - `ai-tooling` never mutates source files or refactor plans; it proposes facts/attributions through its own tools.
 - `test-instrumentation` never edits source; it records derived test-run documents/facts through `CodeStorePort`.
 - `mcp-contract` owns catalog/parity validation; feature modules own their tool handlers and UI action bindings.
+- Agent work fences (D-30) are a cross-cutting authority layer: `shared-contracts` owns the closed `emerald-agent-fence/1` model/validation/intersection/digest and pure predicates; `mcp-contract` resolves immutable fence context from the trusted invocation handle/request envelope and enforces gate pre-checks; `code-graph` owns insertion-stable anchor reconciliation, signature projection, and section-edit validation helpers; owning handlers enforce projections/edit/plan/derived scopes; `gnosis-store` bridge re-enforces operator policies on every store route; `editor-ui` locks review staging/approval to the fence. Human window UI and D-20 review actions remain unfenced.
 - `editor-ui` consumes `ProjectFsPort` (provided by `code-graph`) only through operator-configured `ImportProfile` roots; tool arguments never carry arbitrary host paths. Principal/role/groups come only from `PrincipalResolver` opaque handles, never from renderer-constructed objects.
 - D-17 bridge authentication/identity binding is ruled Option A (2026-12-22; FR-FOUNDATION-01); runtime modules declare `auth:'host-capability'` with the closed manifest request member `capability:{audience,scope,keyIdRef}` only after the foundation generic capability release and D-21/D-22 rulings; all bridge routes remain fail-closed `Unauthenticated` until then.
 
@@ -64,7 +65,7 @@ Canonical tool names, provider ports, node/relation vocabulary, UI surfaces, lim
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
 - **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
-- **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
+- **Census:** 58 refusals, 51 limits, 21 global vectors, 13 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
 - **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.

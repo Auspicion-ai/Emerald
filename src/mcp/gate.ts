@@ -35,9 +35,11 @@ import {
 import { computeReviewGateMetadata, validateReviewActionArgs, validateReviewActionAuthority } from './review.js'
 import type { CatalogEntry, ToolCatalogDeps, ToolContext, ToolGate, ToolInvocation, ToolOutcome } from './types.js'
 import { reviewActionForTool } from './parity.js'
+import { AGENT_FENCE_RESERVED_ARG_KEYS, inactiveAgentFenceContext, resolveAgentFenceContext, type AgentFenceContext } from '../shared/emerald/agent-fence.js'
 
 const ENVELOPE_KEYS = new Set(['tool', 'uiAction', 'args', 'invocation', 'origin', 'correlationId', 'requestId'])
-const NON_REVIEW_RESERVED = new Set([...RESERVED_ARG_KEYS, 'bulkAction', 'comment', 'reviewId', 'filter', 'reviewIdSnapshot', 'expectedCount'])
+const FENCE_RESERVED = new Set([...AGENT_FENCE_RESERVED_ARG_KEYS, 'fencePolicySnapshot', 'allowedProfiles', 'allowedPaths', 'allowedNodes', 'guardrails', 'guardrail', 'readOnly', 'writePaths', 'requestScope', 'scopeTag', 'scopeField'])
+const NON_REVIEW_RESERVED = new Set([...RESERVED_ARG_KEYS, ...FENCE_RESERVED, 'bulkAction', 'comment', 'reviewId', 'filter', 'reviewIdSnapshot', 'expectedCount'])
 
 function corrCtx(corr: GateCorrelation): CorrelationContext {
   return { correlationId: corr.correlationId, ...(corr.requestId !== undefined ? { requestId: corr.requestId } : {}) }
@@ -83,6 +85,7 @@ export async function executeGate(
     invocation: gate.invocation,
     origin: gate.origin,
     review: gate.review,
+    ...(gate.fence !== undefined ? { fence: gate.fence } : {}),
     correlationId: gate.correlationId,
     ...(gate.requestId !== undefined ? { requestId: gate.requestId } : {}),
     tool: gate.tool,
@@ -336,6 +339,38 @@ export function buildGate(
   const review = computeReviewGateMetadata(principal, entry, entryCheck.value.meta, origin, corrCtx(corr))
   if (!review.ok) return fail({ name: 'SchemaMismatch', subject: tool, field: '/review', detail: review.refusal.detail })
 
+  // Step 5.5 D-30 agent work fence resolution/intersection before handler.
+  let fence: AgentFenceContext
+  const snapshot = deps.fencePolicy ?? null
+  const requestFence = (rawInput as Record<string, unknown>).requestFence
+  if (principal.kind === 'human' && origin === 'llm' && (snapshot !== null || requestFence !== undefined)) {
+    return fail({ name: 'AgentFenceDenied', subject: tool, field: '/origin', detail: 'in-app agent work requires authenticated agent principal while fencing is enabled' })
+  }
+  try {
+    const resolveFn = deps.principalResolver.resolveFence
+    if (typeof resolveFn === 'function') {
+      const rf = resolveFn({ handle: rawInput.invocation as never, tool, origin, snapshot, ...(requestFence !== undefined ? { requestEnvelope: requestFence } : {}) })
+      if (!rf.ok) return fail({ name: rf.refusal.name, subject: tool, field: rf.refusal.field, detail: rf.refusal.detail })
+      fence = rf.value
+    } else {
+      const resolvedFence = resolveAgentFenceContext({
+        snapshot,
+        identity: { principalId: principal.actorId, kind: principal.kind, roles: principal.roles, module: entry.module, tool, origin, transport: principal.transport },
+        tool,
+        origin,
+        ...(requestFence !== undefined ? { requestEnvelope: requestFence } : {})
+      }, corrCtx(corr))
+      if (!resolvedFence.ok) return fail({ name: resolvedFence.refusal.name, subject: tool, field: resolvedFence.refusal.field, detail: resolvedFence.refusal.detail })
+      fence = resolvedFence.value
+    }
+  } catch {
+    return fail({ name: 'InternalError', subject: tool, field: '/fence', detail: 'agent fence resolution failed' })
+  }
+  if (!fence.active && principal.kind === 'human') fence = inactiveAgentFenceContext()
+  if (fence.active && (tool === 'emerald.tests.run' || tool === 'emerald.tests.latest')) {
+    return fail({ name: 'AgentFenceDenied', subject: tool, field: 'fence', detail: 'fenced agent test tools are default-denied' })
+  }
+
   const gate: ToolGate = deepFreeze({
     tool,
     entry,
@@ -349,6 +384,7 @@ export function buildGate(
     invocation: rawInput.invocation,
     origin,
     review: review.value,
+    fence,
     correlationId: corr.correlationId,
     ...(corr.requestId !== undefined ? { requestId: corr.requestId } : {}),
     normalizedArgs: deepFreeze(normalizedArgs)

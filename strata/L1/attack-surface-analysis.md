@@ -1,7 +1,7 @@
 # Emerald — L1 Global Attack Surface Analysis
 
 - **Status:** DRAFT (not frozen).
-- **Canonical IDs:** `strata/canonical/attack-vectors.json` defines global vectors `AV-01`…`AV-18` and batteries `ATK-E2E-01`…`ATK-E2E-12`; this document assigns ownership and required evidence. L3 attack surfaces may cite only these IDs.
+- **Canonical IDs:** `strata/canonical/attack-vectors.json` defines global vectors `AV-01`…`AV-21` and batteries `ATK-E2E-01`…`ATK-E2E-13`; this document assigns ownership and required evidence. L3 attack surfaces may cite only these IDs.
 
 ## 1. Trust boundaries
 
@@ -44,6 +44,9 @@
 | **AV-16** | Export determinism | `code-graph` | canonical serializer, stable ordering, deterministic line endings/UTF-8, export digest compared on save; mismatch -> `ExportMismatch`, no silent overwrite | ATK-E2E-12 | E2E-02 |
 | **AV-17** | Corpus drift | `shared-contracts` | canonical JSON source, generator, lint gate, no stale pending marker on freeze; unknown canonical token fails lint | ATK-E2E-12 | — |
 | **AV-18** | UI authority bypass | `editor-ui` | no direct file-save/DOM-authority path; editor edits are draft operations committed only through `emerald.file.save`; rendered line nodes are authored graph nodes | ATK-E2E-10 | E2E-02, E2E-03 |
+| **AV-19** | MCP/UI authority + agent fence | `mcp-contract` | immutable fence resolved only from trusted invocation handle/operator policy/request envelope; args fence keys `UnknownField`; request envelope intersection-only; gate/handlers/bridge enforce file/section/derived/tool scopes; default-deny alternate tools; zero handler/provider/store calls and `AgentFenceDenied`/canonical policy refusal; structured redacted log | ATK-E2E-01, ATK-E2E-10, ATK-E2E-13 | E2E-02, E2E-24, E2E-25 |
+| **AV-20** | Fenced read/projection/cache/review/log leak | `editor-ui` | fenced read returns dedicated allowed-only projection; no disallowed line/graph/hash/count; search scopes before ranking or denies; provider/cache isolated; review staging/approval binds fence digest and rejects widening; no source/policy body/secret in logs/errors/events | ATK-E2E-06, ATK-E2E-07, ATK-E2E-10, ATK-E2E-13 | E2E-23, E2E-24, E2E-25 |
+| **AV-21** | Line-node anchor tampering/stale anchor | `code-graph` | insertion-stable line-node ids across section inserts; open interval anchors immutable; sequential edit identity tracking + final candidate diff; missing/ambiguous/deleted/reordered anchor fails closed with no numeric fallback; zero mutation + redacted log | ATK-E2E-02, ATK-E2E-05, ATK-E2E-13 | E2E-09, E2E-24 |
 
 ## 4. Accepted exceptions
 
@@ -55,12 +58,13 @@ None accepted at draft. Foundation constraints (service door cannot send Authori
 - **Malformed/invalid negative:** each vector has an invalid input or unauthorized call that returns the named canonical refusal, changes no graph/document/revision, and emits a structured host log.
 - **Error-log verification:** log includes `level`, `subsystem`, `event`, `operation`, `correlationId`, `at`; refusal cases include `refusal`, `subject`/`field`; no forbidden key or raw secret/path appears; no client stack trace.
 - **No throw:** invalid inputs are values (`Outcome` refusal), never uncaught throws or unhandled rejections.
+- **Agent fences:** every vector/happy path has an unfenced/control case, an allowed in-fence case, and an out-of-fence denial with zero mutation/handler/provider call and redacted log; request-scoped envelopes only narrow.
 
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
 - **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
-- **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
+- **Census:** 58 refusals, 51 limits, 21 global vectors, 13 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
 - **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.

@@ -77,6 +77,8 @@ Accepted decisions are taken from the user brief or inherited constraints; propo
 - **D-17 (ACCEPTED, 2026-12-22):** Option A bridge module authentication/identity binding. **FR-FOUNDATION-01** requests host-issued per-activation capability/session identity; bridge rejects body caller/actor/authorship overrides and fails closed `Unauthenticated` now that `provident-electron` `^0.6.0` supplies host capability; connect/adopt mode forbidden. See `strata/L1/feature-requests/FR-FOUNDATION-01-authenticated-service-handle.md`.
 - **D-18 (ACCEPTED, design constraint):** Transport context (`principal`, `correlationId`, `requestId`, `actor`) is supplied by the `mcp-contract`/foundation gate, never inside business tool `args`; internal port calls carry explicit correlation parameters.
 
+- **D-30 (ACCEPTED 2026-12-23):** Optional agent work fences — closed `emerald-agent-fence/1` policy snapshot (blanket + per-principal) and request-scoped narrowing envelope, intersection-only; immutable fence context enforced at `mcp-contract` gate, module handlers, and authoritative `gnosis-store` bridge; projection + default-deny reads; stable line-node anchor sections with insertion-stable reconciliation; review staging/approval fence lock; `AgentFenceDenied`, `MAX_FENCE_POLICIES`, `MAX_FENCE_RULES`, `MAX_FENCE_RANGES`, `MAX_FENCE_REQUEST_BYTES`, `AV-19..AV-21`, `ATK-E2E-13`. See `FR-EMERALD-02`.
+
 ## 5. Implementation order after freeze
 
 1. `shared-contracts` + tools canonical generator/lint baseline.
@@ -99,7 +101,7 @@ The design corpus is frozen only when: `docs-generate` check is clean; `docs-lin
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
 - **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
-- **Census:** 57 refusals, 47 limits, 18 global vectors, 12 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
+- **Census:** 58 refusals, 51 limits, 21 global vectors, 13 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
 - **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.

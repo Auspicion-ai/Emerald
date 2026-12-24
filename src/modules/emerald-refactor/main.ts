@@ -127,6 +127,7 @@ export class EmeraldRefactorModule {
       ...(ctx?.actor !== undefined ? { actor: ctx.actor } : {})
     }
     try {
+      if ((ctx as { fence?: { active?: boolean } }).fence?.active === true) return this.fail('refactor.preview', 'AgentFenceDenied', cctx, { field: 'fence', detail: 'fenced refactor preview is default-denied' })
       const closed = this.validateClosed(args, ['projectId', 'documentId', 'symbolId', 'newName'], ['projectId', 'documentId', 'symbolId', 'newName'], cctx)
       if (!closed.ok) return this.fail('refactor.preview', closed.refusal.name, cctx, { field: closed.refusal.field, detail: closed.refusal.detail })
       const a = closed.value
@@ -161,6 +162,7 @@ export class EmeraldRefactorModule {
       ...(ctx?.actor !== undefined ? { actor: ctx.actor } : {})
     }
     try {
+      if ((ctx as { fence?: { active?: boolean } }).fence?.active === true) return this.fail('refactor.apply', 'AgentFenceDenied', cctx, { field: 'fence', detail: 'fenced refactor apply is default-denied' })
       const closed = this.validateClosed(args, ['previewToken'], ['previewToken'], cctx)
       if (!closed.ok) return this.fail('refactor.apply', closed.refusal.name, cctx, { field: closed.refusal.field, detail: closed.refusal.detail })
       const token = closed.value.previewToken
