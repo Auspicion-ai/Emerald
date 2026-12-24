@@ -37,16 +37,16 @@
 ## Residual tracked items
 
 - Live Electron/Playwright fence session PWS-16 remains parked/partial under FR-FOUNDATION-03; no app-green claim.
-- Operator settings UI for `agentFencePolicy` remains a composition/foundation-settings surface; a bounded non-symlink file loader (`readAgentFencePolicyFile`) and dynamic `fencePolicyProvider` seams are implemented for gate/bridge composition.
+- Operator settings surface implemented as the `emerald-editor` manifest settings section `agent-fence` (`settings-emerald-editor-agent-fence`) with authored policy/status/reload nodes, a registered `emerald-agent-fence-reload` action backed by the bounded non-symlink policy file loader, and dynamic `fencePolicyProvider` seams for gate/bridge/approval.
 - Fenced test-run scope metadata is now implemented as a follow-up: explicit derived-document `test-run` read/write allow with `profileIds` and whole-project read coverage; bridge binds `emerald:scope:<fenceDigest>` on derived writes and filters derived reads before pagination. Other fenced test calls remain default-denied.
-- Closed scoped request adapter (`validateAgentScopedToolRequest`/`invokeAgentScopedTool`) is implemented for internal tool/event wrappers; external Runestone MCP transport wrapper wiring remains a host integration follow-up.
+- Canonical wrapper tool `emerald.agent.scoped` (`emerald-editor`, group `emerald-edit`) accepts `{tool, argsJson, requestFenceJson?}`, rejects recursion and human review targets, and invokes the target through `ToolCatalogPort` with the same trusted handle/origin and validated narrowing `requestFence`; external Runestone MCP client wiring remains a host integration detail but no longer requires a new Emerald contract.
 - Some test-case prose still lists alternate refusal names; canonical mapping is authoritative and implementation returns exact names.
 
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
 - **Schema / foundation:** `emerald-code-graph/1`; `provident-electron` `^0.6.0`; Gnosis service `http://127.0.0.1:3789`.
-- **Census:** 58 refusals, 51 limits, 21 global vectors, 13 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 21 catalog tools.
+- **Census:** 58 refusals, 51 limits, 21 global vectors, 13 E2E batteries, 18 fault points, 7 panes, 3 stage templates, 22 catalog tools.
 - **Key limits:** `MAX_SOURCE_FILE_BYTES=1048576`, `MAX_SOURCE_FILE_LINES=20000`, `MAX_BLOCK_DEPTH=64`, `MAX_CASCADE_FILES=100`, `MAX_EDITOR_VIEWPORT_LINES=120`, `MAX_TOOL_ARG_BYTES=1048576`.
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`.
 - **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.

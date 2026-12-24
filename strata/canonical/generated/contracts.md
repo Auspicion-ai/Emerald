@@ -35,6 +35,7 @@ Source: `strata/canonical/contracts.json`. Regenerate with `node strata/tools/do
 | `emerald.review.revise` | emerald-review | yes | `review-revise` | — |
 | `emerald.review.reject` | emerald-review | yes | `review-reject` | — |
 | `emerald.review.bulk` | emerald-review | yes | `review-bulk` | — |
+| `emerald.agent.scoped` | emerald-edit | yes | — | — |
 
 ## Gnosis write routes relied on
 

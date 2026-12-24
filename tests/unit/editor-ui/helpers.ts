@@ -577,6 +577,7 @@ export function makeEnv(options: {
   origin?: 'llm' | 'mcp' | 'human'
   limits?: Record<string, number | undefined>
   catalog?: ToolCatalog
+  fencePolicyPath?: string
 } = {}): TestEditorEnv {
   const clock = makeClock()
   const ids = makeIds()
@@ -604,7 +605,8 @@ export function makeEnv(options: {
     events,
     drafts,
     feedback: { deliver: (f) => { feedbackDeliveries.push(f) } },
-    ...(options.limits ? { limits: options.limits } : {})
+    ...(options.limits ? { limits: options.limits } : {}),
+    ...(options.fencePolicyPath !== undefined ? { fencePolicyPath: options.fencePolicyPath } : {})
   })
   ;(module as unknown as { feedbackDeliveries?: unknown[] }).feedbackDeliveries = feedbackDeliveries
   const reviewRequired = options.reviewRequired === true

@@ -53,7 +53,7 @@ describe('mcp-contract core', () => {
     expect(editor.value.entries.find((e: any) => e.tool === 'emerald.file.save')).toMatchObject({ reviewGated: true, mutates: true })
     expect(env.calls.length).toBe(0)
     const mcp = env.catalog.listMcp()
-    expect(mcp.length).toBe(17)
+    expect(mcp.length).toBe(18)
     expect(mcp.some((e) => e.tool.startsWith('emerald.review.'))).toBe(false)
     for (const e of mcp) {
       expect('handler' in (e as object)).toBe(false)

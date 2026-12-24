@@ -477,6 +477,14 @@
       "uiAction": "review-bulk",
       "minAiTier": null,
       "reviewGated": false
+    },
+    {
+      "name": "emerald.agent.scoped",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": null,
+      "minAiTier": null,
+      "reviewGated": false
     }
   ],
   "events": [
@@ -1396,6 +1404,23 @@
       "reviewPolicyChangedNarrowedRevoked": "ConflictError",
       "reservedArgKey": "UnknownField"
     },
-    "trustedScopeTagPrefix": "emerald:scope:"
+    "trustedScopeTagPrefix": "emerald:scope:",
+    "settingsSection": {
+      "module": "emerald-editor",
+      "id": "agent-fence",
+      "label": "Agent Work Fences",
+      "regionId": "settings-emerald-editor-agent-fence",
+      "statusId": "settings-status-emerald-editor-agent-fence",
+      "statusNodeId": "emerald-agent-fence-settings-status",
+      "policyNodeId": "emerald-agent-fence-settings-policy",
+      "reloadNodeId": "emerald-agent-fence-settings-reload",
+      "reloadAction": "emerald-agent-fence-reload"
+    },
+    "scopedRequestTool": {
+      "tool": "emerald.agent.scoped",
+      "module": "emerald-editor",
+      "argsSchema": "{tool: string, argsJson: string, requestFenceJson?: string} closed business args; argsJson/requestFenceJson contain canonical JSON strings validated before invoking the target tool through ToolCatalogPort with the same trusted InvocationHandle and origin",
+      "rule": "requestFenceJson may only narrow operator/per-principal fence; target tool cannot be emerald.agent.scoped (no recursion) or review actions (D-20 human-only); inner gate re-enforces group/role/AI tier/review/fence"
+    }
   }
 }

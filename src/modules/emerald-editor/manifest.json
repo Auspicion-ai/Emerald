@@ -119,6 +119,15 @@
       "uiAction": "review-bulk",
       "minAiTier": null,
       "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-editor.emerald.agent.scoped",
+      "tool": "emerald.agent.scoped",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": null,
+      "minAiTier": null,
+      "reviewGated": false
     }
   ],
   "publicTools": [
@@ -185,7 +194,8 @@
       "tools": [
         "emerald.project.open",
         "emerald.file.import",
-        "emerald.file.save"
+        "emerald.file.save",
+        "emerald.agent.scoped"
       ]
     },
     {
@@ -275,7 +285,8 @@
     "emerald.review.approve",
     "emerald.review.reject",
     "emerald.review.revise",
-    "emerald.review.bulk"
+    "emerald.review.bulk",
+    "emerald.agent.scoped"
   ],
   "events": {
     "subscribe": [
@@ -397,6 +408,14 @@
       "uiAction": "review-bulk",
       "minAiTier": null,
       "reviewGated": false
+    },
+    {
+      "name": "emerald.agent.scoped",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": null,
+      "minAiTier": null,
+      "reviewGated": false
     }
   ],
   "reviewPolicy": {
@@ -427,5 +446,11 @@
       "refusal": "NotAuthorized",
       "authorityNote": "foundation role admin + window origin + live sessionId; operator is Emerald authority label derived from human admin, not a signed foundation role"
     }
-  }
+  },
+  "settings": [
+    {
+      "id": "agent-fence",
+      "label": "Agent Work Fences"
+    }
+  ]
 }

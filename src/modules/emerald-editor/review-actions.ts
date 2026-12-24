@@ -74,6 +74,7 @@ export interface ReviewActionsDeps {
   readonly feedback?: AgentFeedbackSink
   readonly limits?: LimitOverrides
   readonly fencePolicy?: AgentFencePolicySnapshot | null
+  readonly fencePolicyProvider?: () => Outcome<AgentFencePolicySnapshot | null>
 }
 
 interface CommentDelivery {
@@ -902,7 +903,15 @@ export class ReviewActions {
 
   private fenceCurrent(review: PendingReview, ctx: CorrelationContext): Outcome<true> {
     if (!review.fence || !review.fence.active) return ok(true)
-    const snapshot = this.deps.fencePolicy ?? null
+    let snapshot: AgentFencePolicySnapshot | null
+    if (typeof this.deps.fencePolicyProvider === 'function') {
+      let loaded: Outcome<AgentFencePolicySnapshot | null>
+      try { loaded = this.deps.fencePolicyProvider() } catch { return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/fence', detail: 'agent fence current policy unavailable' }) }
+      if (!loaded.ok) return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/fence', detail: 'agent fence current policy unavailable' })
+      snapshot = loaded.value
+    } else {
+      snapshot = this.deps.fencePolicy ?? null
+    }
     const resolved = resolveAgentFenceContext({
       snapshot,
       identity: { principalId: review.fence.principalId, kind: 'agent', transport: review.actingAgent.transport, tool: review.actingAgent.tool, origin: review.origin },

@@ -10,6 +10,7 @@ const EDITOR_TOOLS = [
   'emerald.file.save',
   'emerald.file.export',
   'emerald.symbol.find',
+  'emerald.agent.scoped',
   'emerald.review.approve',
   'emerald.review.reject',
   'emerald.review.revise',
@@ -50,7 +51,7 @@ export const EDITOR_MANIFEST = {
     {
       id: 'emerald-edit',
       label: 'Emerald Edit',
-      tools: ['emerald.project.open', 'emerald.file.import', 'emerald.file.save']
+      tools: ['emerald.project.open', 'emerald.file.import', 'emerald.file.save', 'emerald.agent.scoped']
     },
     {
       id: 'emerald-review',
@@ -59,6 +60,7 @@ export const EDITOR_MANIFEST = {
     }
   ],
   panes,
+  settings: [{ id: 'agent-fence', label: 'Agent Work Fences' }],
   templates: [
     {
       key: String(editorTemplate.key),

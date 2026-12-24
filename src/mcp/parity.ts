@@ -42,6 +42,7 @@ export const MODULE_OWNERSHIP: Readonly<Record<ModuleName, readonly string[]>> =
     'emerald.file.save',
     'emerald.file.export',
     'emerald.symbol.find',
+    'emerald.agent.scoped',
     'emerald.review.approve',
     'emerald.review.revise',
     'emerald.review.reject',

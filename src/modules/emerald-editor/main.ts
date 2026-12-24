@@ -9,7 +9,7 @@ import {
   TOOL_CATALOG,
   limitValue
 } from '../../shared/emerald/canonical.js'
-import { canonicalJsonString } from '../../shared/emerald/canonical-json.js'
+import { canonicalJsonString, parseJsonStrict } from '../../shared/emerald/canonical-json.js'
 import { emitInfo, emitRefusal, redactRecord, type LogRecord, type LogSink } from '../../shared/emerald/log.js'
 import { ok, refuse, type ClockPort, type CorrelationContext, type IdPort, type InvocationHandle, type Outcome, type Refusal } from '../../shared/emerald/result.js'
 import type {
@@ -35,7 +35,10 @@ import {
 import { isPlainObject, validateId, validateProjectPath } from '../../shared/emerald/validate.js'
 import type { SourceFileGraph, SymbolEntry } from '../../code-graph/schema.js'
 import { projectFencedRead, validateFencedSectionEdit, type FenceReadScope } from '../../code-graph/fence.js'
-import { evaluateAgentFenceFileScope, inactiveAgentFenceContext, toAgentFenceReviewBinding, type AgentFenceContext, type AgentFencePolicySnapshot, type AgentFenceScopeSnapshot } from '../../shared/emerald/agent-fence.js'
+import { evaluateAgentFenceFileScope, inactiveAgentFenceContext, toAgentFenceReviewBinding, validateAgentFencePolicySnapshot, type AgentFenceContext, type AgentFencePolicySnapshot, type AgentFenceScopeSnapshot } from '../../shared/emerald/agent-fence.js'
+import { readAgentFencePolicyFile } from '../../shared/emerald/agent-fence-file.js'
+import { invokeAgentScopedTool } from '../../mcp/fence-adapter.js'
+import { agentFenceSettingsSection, authorAgentFenceSettings } from './settings.js'
 import {
   addDraftOperation,
   applyEditOperations,
@@ -100,8 +103,9 @@ export interface MainHalfCtx {
   }
   readonly store?: unknown
   readonly render?: unknown
-  readonly action?: unknown
+  readonly action?: (name: string, handler: (ctx?: unknown) => unknown) => unknown
   readonly node?: unknown
+  readonly graph?: (input: { parent: string; nodes: unknown }) => unknown
 }
 
 export interface ImportReceipt {
@@ -191,6 +195,8 @@ export interface EmeraldEditorModuleDeps {
     readonly reviewExpire?: (review: PendingReview) => boolean
   }
   readonly fencePolicy?: AgentFencePolicySnapshot | null
+  readonly fencePolicyPath?: string
+  readonly fencePolicyProvider?: () => Outcome<AgentFencePolicySnapshot | null>
 }
 
 const RESERVED_ARG_KEYS = new Set([
@@ -299,6 +305,8 @@ export class EmeraldEditorModule {
   private readonly deps: EmeraldEditorModuleDeps
   private readonly logSink: LogSink | undefined
   private readonly events: EventBus | undefined
+  private fencePolicyLoad: Outcome<AgentFencePolicySnapshot | null> | undefined
+  private fenceSettingsCtx: MainHalfCtx | undefined
   private readonly limits: LimitOverrides
   private readonly reviewStore: ReviewStore
   private readonly reviewBus: ReviewBusEndpoint
@@ -345,7 +353,8 @@ export class EmeraldEditorModule {
       ids: deps.ids,
       ...(deps.feedback ? { feedback: deps.feedback } : {}),
       ...(deps.limits ? { limits: deps.limits } : {}),
-      ...(deps.fencePolicy !== undefined ? { fencePolicy: deps.fencePolicy } : {})
+      ...(deps.fencePolicy !== undefined ? { fencePolicy: deps.fencePolicy } : {}),
+      fencePolicyProvider: () => this.currentFencePolicy()
     })
   }
 
@@ -1910,6 +1919,11 @@ export class EmeraldEditorModule {
     }
     return {
       'emerald.capabilities': {},
+      'emerald.agent.scoped': {
+        tool: { type: 'string', required: true, max: 128 },
+        argsJson: { type: 'string', required: true, max: this.limit('MAX_TOOL_ARG_BYTES') },
+        requestFenceJson: { type: 'string', max: this.limit('MAX_FENCE_REQUEST_BYTES') }
+      },
       'emerald.project.open': {
         name: { type: 'string', required: true, max: this.limit('MAX_PROJECT_NAME_CHARS') },
         projectId: { type: 'string' }
@@ -1960,6 +1974,7 @@ export class EmeraldEditorModule {
       async (args, ctx) => fn(args, ctx as unknown as EditorToolContext)
     switch (tool) {
       case 'emerald.capabilities': return wrap((a, c) => this.capabilities(a, c))
+      case 'emerald.agent.scoped': return wrap((a, c) => this.agentScoped(a, c))
       case 'emerald.project.open': return wrap((a, c) => this.openProject(a, c))
       case 'emerald.project.list': return wrap((a, c) => this.listProjects(a, c))
       case 'emerald.file.read_graph': return wrap((a, c) => this.readGraph(a, c))
@@ -1976,6 +1991,133 @@ export class EmeraldEditorModule {
     }
   }
 
+  private currentFencePolicy(): Outcome<AgentFencePolicySnapshot | null> {
+    try {
+      if (typeof this.deps.fencePolicyProvider === 'function') {
+        const supplied = this.deps.fencePolicyProvider()
+        if (!supplied.ok) return supplied
+        if (supplied.value === null) return ok(null)
+        const checked = validateAgentFencePolicySnapshot(supplied.value, { correlationId: 'editor-fence-provider' })
+        return checked.ok ? checked : checked
+      }
+      if (this.deps.fencePolicy !== undefined) return ok(this.deps.fencePolicy)
+      if (this.deps.fencePolicyPath !== undefined) {
+        if (this.fencePolicyLoad === undefined) return refuse('ApprovalRequired', { correlationId: 'editor-fence-load' }, { field: 'fencePolicy', detail: 'operator agent fence policy not loaded' })
+        return this.fencePolicyLoad
+      }
+      return ok(null)
+    } catch {
+      return refuse('InternalError', { correlationId: 'editor-fence' }, { field: 'fencePolicy', detail: 'agent fence policy resolution failed' })
+    }
+  }
+
+  private async reloadAgentFencePolicy(cctx: CorrelationContext): Promise<Outcome<AgentFencePolicySnapshot | null>> {
+    if (this.deps.fencePolicyPath === undefined) {
+      this.fencePolicyLoad = ok(this.deps.fencePolicy ?? null)
+      return this.fencePolicyLoad
+    }
+    const loaded = await readAgentFencePolicyFile(this.deps.fencePolicyPath, cctx)
+    this.fencePolicyLoad = loaded
+    return loaded
+  }
+
+  private fenceSettingsView() {
+    const section = agentFenceSettingsSection()
+    const loaded = this.fencePolicyLoad
+    let status = 'Not loaded yet'
+    let active = false
+    let policyId: string | undefined
+    let policyVersion: number | undefined
+    let policyDigest: string | undefined
+    let requireFenceForAgents: boolean | undefined
+    if (loaded !== undefined) {
+      if (!loaded.ok) status = `Refused: ${loaded.refusal.name}`
+      else if (loaded.value === null) status = 'Unconfigured'
+      else {
+        active = true
+        policyId = loaded.value.policies[0]?.policyId
+        policyVersion = loaded.value.policies[0]?.policyVersion
+        policyDigest = loaded.value.policyDigest
+        requireFenceForAgents = loaded.value.requireFenceForAgents
+        status = `Loaded ${loaded.value.policies.length} polic${loaded.value.policies.length === 1 ? 'y' : 'ies'}`
+      }
+    }
+    return {
+      ...(this.deps.fencePolicyPath !== undefined ? { path: this.deps.fencePolicyPath } : {}),
+      status,
+      active,
+      ...(policyId !== undefined ? { policyId } : {}),
+      ...(policyVersion !== undefined ? { policyVersion } : {}),
+      ...(policyDigest !== undefined ? { policyDigest } : {}),
+      ...(requireFenceForAgents !== undefined ? { requireFenceForAgents } : {}),
+      regionId: section.regionId
+    }
+  }
+
+  private authorFenceSettings(ctx: MainHalfCtx): void {
+    if (typeof ctx.graph !== 'function') return
+    const view = this.fenceSettingsView()
+    try {
+      ctx.graph({ parent: agentFenceSettingsSection().regionId, nodes: authorAgentFenceSettings(view) })
+    } catch {
+      /* settings paint failure must not break module activation */
+    }
+  }
+
+  private registerFenceSettings(ctx: MainHalfCtx): void {
+    const section = agentFenceSettingsSection()
+    try {
+      if (typeof ctx.action === 'function') {
+        ctx.action(section.reloadAction, async () => {
+          const loaded = await this.reloadAgentFencePolicy({ correlationId: 'editor-fence-reload' })
+          this.authorFenceSettings(ctx)
+          if (!loaded.ok) return `Refused: ${loaded.refusal.name}`
+          return loaded.value === null ? 'No operator agent fence policy configured' : 'Operator agent fence policy reloaded'
+        })
+      }
+      this.authorFenceSettings(ctx)
+      if (this.deps.fencePolicyPath !== undefined && this.fencePolicyLoad === undefined) {
+        void this.reloadAgentFencePolicy({ correlationId: 'editor-fence-initial' }).then(() => this.authorFenceSettings(ctx))
+      }
+    } catch {
+      /* settings surface is optional; activation continues fail-closed on policy-dependent approvals */
+    }
+  }
+
+  async agentScoped(args: unknown, ctx: EditorToolContext): Promise<Outcome<unknown>> {
+    const cctx = ctxOf(ctx)
+    try {
+      const closed = this.validateClosedArgs(args, ['tool', 'argsJson', 'requestFenceJson'], ['tool', 'argsJson'], cctx)
+      if (!closed.ok) return closed
+      const a = closed.value
+      if (typeof a.tool !== 'string' || a.tool.length === 0 || a.tool.length > 128) return this.fail('InvalidArgument', cctx, { field: '/tool' })
+      if (a.tool === 'emerald.agent.scoped' || a.tool.startsWith('emerald.review.')) return this.fail('NotAuthorized', cctx, { subject: a.tool, field: '/tool', detail: 'wrapper may not invoke itself or human review tools' })
+      if (typeof a.argsJson !== 'string' || Buffer.byteLength(a.argsJson, 'utf8') > this.limit('MAX_TOOL_ARG_BYTES')) return this.fail('InvalidArgument', cctx, { field: '/argsJson' })
+      if (a.requestFenceJson !== undefined && (typeof a.requestFenceJson !== 'string' || Buffer.byteLength(a.requestFenceJson, 'utf8') > this.limit('MAX_FENCE_REQUEST_BYTES'))) return this.fail('InvalidArgument', cctx, { field: '/requestFenceJson' })
+      let parsedArgs: unknown
+      try { parsedArgs = parseJsonStrict(a.argsJson, { maxDepth: this.limit('MAX_BLOCK_DEPTH'), pointer: '' }) } catch { return this.fail('InvalidArgument', cctx, { field: '/argsJson', detail: 'argsJson must be canonical JSON' }) }
+      if (!isPlainObject(parsedArgs)) return this.fail('InvalidArgument', cctx, { field: '/argsJson', detail: 'argsJson must encode an object' })
+      let requestFence: unknown
+      if (typeof a.requestFenceJson === 'string') {
+        try { requestFence = parseJsonStrict(a.requestFenceJson, { maxDepth: this.limit('MAX_BLOCK_DEPTH'), pointer: '' }) } catch { return this.fail('InvalidArgument', cctx, { field: '/requestFenceJson', detail: 'requestFenceJson must be canonical JSON' }) }
+      }
+      const out = await invokeAgentScopedTool(this.deps.catalog as never, {
+        tool: a.tool,
+        args: parsedArgs,
+        invocation: ctx.invocation,
+        origin: ctx.origin,
+        correlationId: cctx.correlationId,
+        ...(cctx.requestId !== undefined ? { requestId: cctx.requestId } : {}),
+        ...(requestFence !== undefined ? { requestFence } : {})
+      }, cctx)
+      if (!out.ok) return out
+      const inner = out.value as { readonly data?: unknown }
+      return ok(inner.data)
+    } catch {
+      return this.fail('InternalError', cctx, { subject: 'agent-scoped', detail: 'scoped tool invocation failed' })
+    }
+  }
+
   registerTools(ctx: MainHalfCtx): void {
     this.mainCtx = ctx
     try {
@@ -1985,7 +2127,7 @@ export class EmeraldEditorModule {
     }
     const schemas = this.buildArgSchemas()
     const owned = [
-      'emerald.capabilities', 'emerald.project.open', 'emerald.project.list',
+      'emerald.capabilities', 'emerald.agent.scoped', 'emerald.project.open', 'emerald.project.list',
       'emerald.file.read_graph', 'emerald.file.read_source', 'emerald.file.import',
       'emerald.file.save', 'emerald.file.export', 'emerald.symbol.find',
       'emerald.review.approve', 'emerald.review.reject', 'emerald.review.revise', 'emerald.review.bulk'
@@ -2015,6 +2157,7 @@ export class EmeraldEditorModule {
       this.unsubscribeStageRequest = subscribeEvent(events, 'emerald.review.stageRequest', (payload) => this.reviewBus.onStageRequest(payload))
       this.unsubscribeOpenFile = subscribeEvent(events, 'emerald.search.openFile', (payload) => this.handleSearchOpenFile(payload))
     }
+    this.registerFenceSettings(ctx)
   }
 
   declared(): Outcome<unknown> | undefined {

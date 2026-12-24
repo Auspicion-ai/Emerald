@@ -498,3 +498,73 @@ describe('D-30 follow-up: fenced test-run scope marker', () => {
     }
   })
 })
+
+describe('D-30 follow-ups: operator settings surface and scoped MCP wrapper tool', () => {
+  it('authors the agent-fence settings section and reloads operator policy through the registered action', async () => {
+    const { mkdtemp, writeFile, rm } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const pathMod = await import('node:path')
+    const { authorAgentFenceSettings } = await import('../../../src/modules/emerald-editor/settings.js')
+    const dir = await mkdtemp(pathMod.join(tmpdir(), 'emerald-fence-settings-'))
+    try {
+      const snapshot = makeSnapshot([{ policyId: 'fence-settings-v1', policyVersion: 1, scopeKind: 'blanket', match: {}, defaultAction: 'deny', files: [fileRule()] }])
+      const file = pathMod.join(dir, 'fence.json')
+      await writeFile(file, JSON.stringify(snapshot), { mode: 0o600 })
+      const forest = authorAgentFenceSettings({ path: file, status: 'Loaded', active: true, policyId: 'fence-settings-v1', policyVersion: 1, policyDigest: snapshot.policyDigest })
+      expect(forest.map((n) => n.css?.id)).toEqual(['emerald-agent-fence-settings-policy', 'emerald-agent-fence-settings-status', 'emerald-agent-fence-settings-reload'])
+      const env = makeEditorEnv({ fencePolicyPath: file })
+      const actions = new Map<string, (ctx?: unknown) => unknown>()
+      const graphs: unknown[] = []
+      env.module.registerTools({
+        events: env.events,
+        action: (name: string, fn: (ctx?: unknown) => unknown) => { actions.set(name, fn); return () => undefined },
+        graph: (input: unknown) => { graphs.push(input); return true }
+      } as never)
+      await new Promise((r) => setTimeout(r, 20))
+      expect(actions.has('emerald-agent-fence-reload')).toBe(true)
+      expect(graphs.length).toBeGreaterThan(0)
+      const result = await actions.get('emerald-agent-fence-reload')!()
+      expect(String(result)).toContain('reloaded')
+      const latest = graphs[graphs.length - 1] as { parent?: string; nodes?: Array<{ css?: { id?: string } }> }
+      expect(latest.parent).toBe('settings-emerald-editor-agent-fence')
+      expect(latest.nodes?.map((n) => n.css?.id)).toContain('emerald-agent-fence-settings-reload')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('wrapper tool validates closed args, rejects recursion/review targets, and forwards narrowing requestFence', async () => {
+    const invocations: Array<Record<string, unknown>> = []
+    const fakeCatalog = {
+      declare: (input: unknown) => ok(input),
+      validate: () => refuse('NotAuthorized', { correlationId: CORR }),
+      invoke: async (inv: Record<string, unknown>) => {
+        invocations.push(inv)
+        return ok({ tool: inv.tool, data: { ok: true, target: inv.tool }, mutates: false, correlationId: inv.correlationId, at: '2026-01-01T00:00:00.000Z' })
+      }
+    }
+    const env = makeEditorEnv({ catalog: fakeCatalog as never })
+    const agentCtx = env.makeCtx({ principal: 'agent-unitwriter', actor: 'agent-unitwriter', kind: 'agent', roles: [], authorship: 'Agent', transport: 'http', origin: 'mcp' })
+    const envelope = { schema: 'emerald-agent-fence/1', files: [{ projectId: 'prj-test', paths: ['src/a.ts'], read: { kind: 'deny' }, write: { kind: 'deny' } }] }
+    const out = await env.module.agentScoped({
+      tool: 'emerald.file.read_source',
+      argsJson: JSON.stringify({ documentId: 'doc-1' }),
+      requestFenceJson: JSON.stringify(envelope)
+    }, agentCtx)
+    expect(out.ok, JSON.stringify(out)).toBe(true)
+    expect(invocations.length).toBe(1)
+    expect(invocations[0]!.tool).toBe('emerald.file.read_source')
+    expect(invocations[0]!.origin).toBe('mcp')
+    expect(invocations[0]!.requestFence).toEqual(envelope)
+    expect(invocations[0]!.invocation).toBe(agentCtx.invocation)
+
+    const recursive = await env.module.agentScoped({ tool: 'emerald.agent.scoped', argsJson: '{}' }, agentCtx)
+    expect(!recursive.ok && recursive.refusal.name).toBe('NotAuthorized')
+    const review = await env.module.agentScoped({ tool: 'emerald.review.approve', argsJson: '{"reviewId":"rev-0123456789abcdef"}' }, agentCtx)
+    expect(!review.ok && review.refusal.name).toBe('NotAuthorized')
+    const badArgs = await env.module.agentScoped({ tool: 'emerald.file.read_source', argsJson: '[]' }, agentCtx)
+    expect(!badArgs.ok && badArgs.refusal.name).toBe('InvalidArgument')
+    const extra = await env.module.agentScoped({ tool: 'emerald.file.read_source', argsJson: '{}', fence: {} }, agentCtx)
+    expect(!extra.ok && extra.refusal.name).toBe('UnknownField')
+  })
+})
