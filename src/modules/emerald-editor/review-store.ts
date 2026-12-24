@@ -75,10 +75,11 @@ export function normalizeStageRequestInput(
   const hasTopTool = Object.prototype.hasOwnProperty.call(value, 'tool')
   const hasCreatedAt = Object.prototype.hasOwnProperty.call(value, 'createdAt') && value.createdAt !== undefined
   const hasExpiresAt = Object.prototype.hasOwnProperty.call(value, 'expiresAt') && value.expiresAt !== undefined
+  const hasRefactorKind = value.kind === 'refactor-cascade'
   const legacy = hasTopTool || !hasCreatedAt || !hasExpiresAt
-  if (!legacy) return { input: value, legacy: false }
+  if (!legacy && !hasRefactorKind) return { input: value, legacy: false }
   const copy: Record<string, unknown> = { ...value }
-  if (copy.kind === 'refactor-cascade') delete copy.kind
+  if (hasRefactorKind) delete copy.kind
   if (hasTopTool) {
     const topTool = copy.tool
     delete copy.tool
@@ -99,7 +100,7 @@ export function normalizeStageRequestInput(
   }
   if (!hasCreatedAt) copy.createdAt = new Date(nowMs).toISOString()
   if (!hasExpiresAt) copy.expiresAt = new Date(nowMs + maxAgeMs).toISOString()
-  return { input: copy, legacy: true }
+  return { input: copy, legacy }
 }
 
 export class ReviewStore {

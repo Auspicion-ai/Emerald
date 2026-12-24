@@ -211,7 +211,7 @@ export function buildSymbolIndex(input: unknown): Outcome<SymbolIndex> {
     }
     const sortedTargets = new Map<string, import('./schema.js').SymbolRef>()
     for (const key of [...targets.keys()].sort(cmp)) sortedTargets.set(key, targets.get(key)!)
-    return ok({ byDocument: sortedDocs, byName: sortedByName, diagnostics, targets: sortedTargets, relations })
+    return ok({ byDocument: sortedDocs, byName: sortedByName, diagnostics, documentIdsByPath: { ...docIdMap }, targets: sortedTargets, relations })
   } catch {
     return refuse('GraphInvalid', ctx, { field: '/graphs', detail: 'symbol index failed' })
   }

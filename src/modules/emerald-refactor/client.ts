@@ -36,7 +36,7 @@ export class EmeraldRefactorClient {
 
   setPreview(preview: CascadePreview | null): Outcome<ProvidentForest> {
     this.preview = preview
-    this.state = preview ? { status: 'ready', previewToken: preview.previewToken } : { status: 'idle' }
+    this.state = preview ? { status: 'ready' } : { status: 'idle' }
     const forest = authorRefactorPane(this.preview, this.state)
     return this.authorPane('pane-emerald-refactor', forest)
   }
@@ -62,14 +62,14 @@ export class EmeraldRefactorClient {
   }
 
   private authorPane(id: string, forest: ProvidentForest): Outcome<ProvidentForest> {
-    const ctx = { correlationId: `refactor-render-${Date.now()}` }
+    const ctx = { correlationId: 'refactor-client-render' }
     const nodeId = forest[0]?.css?.id ?? id
     const fault = this.deps.faults?.uiRender?.(nodeId, 'pane')
     if (typeof fault === 'string' || fault === true) {
       const reason = typeof fault === 'string' ? fault : 'render-node-addressable'
       const name = reason === 'render-foreign' || reason === 'render-target-unknown' ? 'InvalidState' : 'InvalidArgument'
       const out = refuse(name, ctx, { subject: nodeId, field: 'render', detail: reason })
-      try { this.deps.logger?.write({ level: 'warn', subsystem: 'editor-ui', event: 'render', operation: 'render', refusal: name, correlationId: ctx.correlationId, at: this.deps.clock.now(), subject: nodeId, detail: reason }) } catch { /* ignore */ }
+      try { this.deps.logger?.write({ level: 'warn', subsystem: 'refactor-cascade', event: 'render', operation: 'render', refusal: name, correlationId: ctx.correlationId, at: this.deps.clock.now(), subject: nodeId, detail: reason }) } catch { /* ignore */ }
       return out
     }
     try {

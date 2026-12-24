@@ -70,7 +70,7 @@ export class EmeraldRefactorModule {
 
   private fail<T>(operation: string, name: Parameters<typeof refuse>[0], ctx: CorrelationContext & { requestId?: string; actor?: string }, spec: { subject?: string; field?: string; detail?: string }): Outcome<T> {
     const out = refuse(name, ctx, spec)
-    if (this.sink && out.refusal.name !== 'Unauthenticated') {
+    if (this.sink) {
       emitRefusal(this.sink, 'refactor-cascade', operation, operation, out.refusal, this.deps.clock, {
         ...(ctx.requestId !== undefined ? { requestId: ctx.requestId } : {}),
         ...(ctx.actor !== undefined ? { actor: ctx.actor } : {})

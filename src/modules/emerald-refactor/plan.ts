@@ -166,6 +166,9 @@ export function collectOccurrences(
     }
     const oldName = targetEntry.name
     const graphDocIds = new Map<string, string>()
+    if (index.documentIdsByPath) {
+      for (const [p, docId] of Object.entries(index.documentIdsByPath)) graphDocIds.set(p, docId)
+    }
     for (const [docId, map] of index.byDocument.entries()) {
       for (const entry of map.values()) {
         graphDocIds.set(entry.path, docId)
@@ -176,13 +179,7 @@ export function collectOccurrences(
     if (!targetGraph) return refuse('SymbolNotFound', ctx, { subject: target.symbolId, field: 'symbolId', detail: 'target graph not loaded' })
     const occurrences = new Map<string, Occurrence>()
     const unresolved: Array<{ documentId: string; line: number; column: number }> = []
-    const targetDocIdByPath = new Map<string, string>()
-    for (const [docId, map] of index.byDocument.entries()) {
-      for (const entry of map.values()) {
-        targetDocIdByPath.set(entry.path, docId)
-        break
-      }
-    }
+    const targetDocIdByPath = new Map<string, string>(graphDocIds)
     for (const graph of graphs) {
       const docId = graphDocIds.get(graph.file.path)
       if (!docId) continue
@@ -241,7 +238,7 @@ export function collectOccurrences(
         for (const ext of exts) candidates.add(`${resolvedPath}/index${ext}`)
         const docForPath = [...targetDocIdByPath.entries()].find(([path]) => candidates.has(path))
         if (!docForPath || docForPath[1] !== target.documentId) continue
-        if (isDirectImport) {
+        if (isDirectImport && d.importedName === undefined) {
           const key = `${docId}:${d.id}`
           occurrences.set(key, {
             documentId: docId, nodeId: d.id, path: graph.file.path, line: d.line,
@@ -249,17 +246,14 @@ export function collectOccurrences(
           })
           continue
         }
-        const lineText = graph.lines.find((l) => l.line === d.line)?.text
-        if (lineText === undefined) continue
-        const escapedOld = oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        const escapedLocal = d.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        const m = new RegExp(`\\b${escapedOld}\\s+as\\s+${escapedLocal}\\b`).exec(lineText)
-        if (!m) continue
-        const column = m.index + 1
+        const importedName = d.importedName ?? d.name
+        if (importedName !== oldName) continue
+        const column = d.importedColumn ?? d.column
+        const endColumn = d.importedEndColumn ?? d.endColumn
         const key = `${docId}:${d.id}:imported`
         occurrences.set(key, {
           documentId: docId, nodeId: d.id, path: graph.file.path, line: d.line,
-          column, endColumn: column + oldName.length, oldText: oldName, kind: 'import'
+          column, endColumn, oldText: importedName, kind: 'import'
         })
       }
     }
@@ -353,7 +347,6 @@ export class CascadePlanner {
 
   private logRefusal(operation: string, event: string, refusal: Refusal, ctx: RefactorContext | CorrelationContext, subject?: string): void {
     if (!this.sink) return
-    if (refusal.name === 'Unauthenticated') return
     emitRefusal(this.sink, 'refactor-cascade', event, operation, refusal, this.deps.clock, {
       ...(ctx.requestId !== undefined ? { requestId: ctx.requestId } : {}),
       ...(ctx.actor !== undefined ? { actor: ctx.actor } : {}),
@@ -415,9 +408,6 @@ export class CascadePlanner {
       }
       const loaded = await this.loadGraphs(ctx)
       if (!loaded.ok) {
-        if (loaded.refusal.name === 'Unauthenticated' || loaded.refusal.name === 'EngineUnavailable' || loaded.refusal.name === 'EngineError' || loaded.refusal.name === 'ProjectNotFound') {
-          return loaded as Outcome<never>
-        }
         return this.fail(op, ev, loaded.refusal.name, ctx, { subject: loaded.refusal.subject, field: loaded.refusal.field, detail: loaded.refusal.detail })
       }
       const { graphs, docIds, baseRevisions } = loaded.value
@@ -488,7 +478,8 @@ export class CascadePlanner {
         if (candidateLines.length > this.limit('MAX_SOURCE_FILE_LINES')) {
           return this.fail(op, ev, 'OversizeInput', ctx, { subject: documentId, field: 'lines', detail: 'MAX_SOURCE_FILE_LINES exceeded' })
         }
-        const text = candidateLines.join('\n') + (entry.graph.file.finalNewline ? '\n' : '')
+        const eol = entry.graph.file.originalEol === 'crlf' ? '\r\n' : '\n'
+        const text = candidateLines.join(eol) + (entry.graph.file.finalNewline ? eol : '')
         if (Buffer.byteLength(text, 'utf8') > this.limit('MAX_SOURCE_FILE_BYTES')) {
           return this.fail(op, ev, 'FileTooLarge', ctx, { subject: documentId, field: 'bytes', detail: 'MAX_SOURCE_FILE_BYTES exceeded' })
         }
@@ -500,7 +491,20 @@ export class CascadePlanner {
           correlationId: ctx.correlationId
         }, { clock: this.deps.clock })
         if (!parsed.ok) return this.fail(op, ev, parsed.refusal.name, ctx, { subject: documentId, field: parsed.refusal.field, detail: parsed.refusal.detail })
-        const validated = this.deps.graph.validateGraph({ graph: parsed.value, correlationId: ctx.correlationId })
+        let candidateGraph = parsed.value
+        if (documentId === request.documentId) {
+          const renamedDecl = candidateGraph.declarations.find((d) => d.name === request.newName && !candidateGraph.declarations.some((x) => x !== d && x.symbolId === request.symbolId))
+          if (renamedDecl && renamedDecl.symbolId !== request.symbolId) {
+            const newSym = renamedDecl.symbolId
+            const oldSym = request.symbolId
+            candidateGraph = {
+              ...candidateGraph,
+              declarations: candidateGraph.declarations.map((d) => d.id === renamedDecl.id ? { ...d, symbolId: oldSym } : d),
+              invocations: candidateGraph.invocations.map((inv) => inv.target && inv.target.nodeId === renamedDecl.id ? { ...inv, target: { ...inv.target, symbolId: oldSym } } : (inv.target && inv.target.symbolId === newSym ? { ...inv, target: { ...inv.target, symbolId: oldSym } } : inv))
+            }
+          }
+        }
+        const validated = this.deps.graph.validateGraph({ graph: candidateGraph, correlationId: ctx.correlationId })
         if (!validated.ok) return this.fail(op, ev, validated.refusal.name, ctx, { subject: documentId, field: validated.refusal.field, detail: validated.refusal.detail })
         const compiled = this.deps.graph.compileExport({ graph: validated.value.graph, correlationId: ctx.correlationId })
         if (!compiled.ok) return this.fail(op, ev, compiled.refusal.name, ctx, { subject: documentId, field: compiled.refusal.field, detail: compiled.refusal.detail })
@@ -629,11 +633,12 @@ export class CascadePlanner {
       if (ctx.principalId !== record.principalId) {
         return this.fail(op, stageEvent, 'NotAuthorized', ctxBasic, { subject: hashSubject, field: '/previewToken', detail: 'preview issuer mismatch' })
       }
-      // Post-lookup failures consume the preview to prevent replay.
+      // Consume immediately after issuer verification so concurrent replay and thrown failures cannot reuse it.
       const consume = (): void => {
         this.previews.delete(previewToken)
         record.consumed = true
       }
+      consume()
       for (const file of record.files) {
         const current = await this.deps.store.getFileDocument({ documentId: file.documentId, correlationId: ctx.correlationId })
         if (!current.ok) {
@@ -641,7 +646,7 @@ export class CascadePlanner {
           if (current.refusal.name === 'DocumentNotFound') {
             return this.fail(op, stageEvent, 'FileNotFound', ctxBasic, { subject: file.documentId, detail: 'file not found' }, file.documentId)
           }
-          if (current.refusal.name === 'Unauthenticated') return current as Outcome<never>
+          if (current.refusal.name === 'Unauthenticated') return this.fail(op, stageEvent, 'Unauthenticated', ctxBasic, { subject: file.documentId, field: current.refusal.field, detail: current.refusal.detail }, file.documentId)
           return this.fail(op, stageEvent, current.refusal.name, ctxBasic, { subject: file.documentId, field: current.refusal.field, detail: current.refusal.detail }, file.documentId)
         }
         const validated = this.deps.graph.validateGraph({ graph: current.value.graph, correlationId: ctx.correlationId })
@@ -663,7 +668,7 @@ export class CascadePlanner {
         }
       }
       if (ctx.reviewRequired) {
-        const built = buildReviewCandidate(record.files, record.request, ctxBasic)
+        const built = buildReviewCandidate(record.files, record.request, ctxBasic, this.deps.limits)
         if (!built.ok) {
           consume()
           return this.fail(op, stageEvent, built.refusal.name, ctxBasic, { subject: hashSubject, detail: built.refusal.detail }, hashSubject)
@@ -678,7 +683,7 @@ export class CascadePlanner {
           consume()
           return this.fail(op, stageEvent, 'InvalidArgument', ctxBasic, { subject: hashSubject, detail: 'candidate not canonical JSON' })
         }
-        const request = buildStageRequest(candidatePayload, built.value.targets, { ...ctx, correlationId: ctx.correlationId, ...(ctx.requestId !== undefined ? { requestId: ctx.requestId } : {}) }, this.deps.clock)
+        const request = buildStageRequest(candidatePayload, built.value.targets, { ...ctx, correlationId: ctx.correlationId, ...(ctx.requestId !== undefined ? { requestId: ctx.requestId } : {}) }, this.deps.clock, this.deps.limits)
         if (!request.ok) {
           consume()
           return this.fail(op, stageEvent, request.refusal.name, ctxBasic, { subject: hashSubject, detail: request.refusal.detail })
@@ -687,16 +692,13 @@ export class CascadePlanner {
         consume()
         const reply = await this.deps.stage.request(request.value, ctxBasic)
         if (!reply.ok) {
-          if (reply.refusal.name === 'Unauthenticated' || reply.refusal.name === 'EngineUnavailable' || reply.refusal.name === 'EngineError') {
-            return reply as unknown as Outcome<never>
-          }
           return this.fail(op, stageEvent, reply.refusal.name, ctxBasic, { subject: reply.refusal.subject ?? hashSubject, field: reply.refusal.field, detail: reply.refusal.detail }, reply.refusal.subject ?? hashSubject)
         }
         const staged = reply.value
         const targets = built.value.targets
         const highlightsResult = buildReviewHighlights(targets, ctxBasic)
         const highlights: ReviewHighlight[] = highlightsResult.ok ? highlightsResult.value : targets.map((t) => ({ documentId: t.documentId, ...(t.path !== undefined ? { path: t.path } : {}), ranges: t.highlightRanges.map((r) => ({ ...r })) }))
-        this.logInfo(stageEvent, ctxBasic, staged.reviewId, `files=${record.files.length} edits=${record.files.reduce((n, f) => n + f.edits.length, 0)}`)
+        if (this.sink) emitInfo(this.sink, 'refactor-cascade', 'refactor.apply.stage', 'refactor.apply', ctxBasic, this.deps.clock, { subject: staged.reviewId, detail: `files=${record.files.length}` })
         return ok({
           status: 'review-required',
           reviewId: staged.reviewId,
@@ -719,9 +721,9 @@ export class CascadePlanner {
       consume()
       if (!batch.ok) {
         if (batch.refusal.name === 'ConflictError') {
-          return this.fail(op, stageEvent, 'CascadePlanStale', ctxBasic, { subject: sortedFiles[0]?.documentId ?? hashSubject, field: '/batch', detail: 'direct commit conflict' })
+          return this.fail(op, stageEvent, 'CascadePlanStale', ctxBasic, { subject: batch.refusal.subject ?? sortedFiles[0]?.documentId ?? hashSubject, field: batch.refusal.field ?? '/batch', detail: 'direct commit conflict' })
         }
-        if (batch.refusal.name === 'Unauthenticated') return batch as Outcome<never>
+        if (batch.refusal.name === 'Unauthenticated') return this.fail(op, stageEvent, 'Unauthenticated', ctxBasic, { subject: batch.refusal.subject ?? sortedFiles[0]?.documentId, field: batch.refusal.field, detail: batch.refusal.detail })
         return this.fail(op, stageEvent, batch.refusal.name, ctxBasic, { subject: sortedFiles[0]?.documentId, field: batch.refusal.field, detail: batch.refusal.detail })
       }
       const results = batch.value.results.map((r) => ({ documentId: r.documentId, revision: r.revision, graphHash: r.graphHash }))

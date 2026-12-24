@@ -66,6 +66,9 @@ interface RawDecl {
   scopeBlockIndex: number | null
   exported: boolean
   moduleSpecifier?: string
+  importedName?: string
+  importedColumn?: number
+  importedEndColumn?: number
 }
 interface RawInv {
   invocationKind: string
@@ -348,11 +351,31 @@ function scanDeclarations(originalLines: string[], codeLines: string[], blocks: 
     const line = codeLines[i]!
     if (line.trim() === '') continue
     const scope = lineBlock[i] ?? null
-    const addAt = (declarationKind: string, name: string, utf16Index: number, exported: boolean, moduleSpecifier?: string): void => {
+    const addAt = (
+      declarationKind: string,
+      name: string,
+      utf16Index: number,
+      exported: boolean,
+      moduleSpecifier?: string,
+      imported?: { name: string; utf16Index: number }
+    ): void => {
       if (!DECLARATION_KINDS.includes(declarationKind)) return
       const column = cpCol(origLine, utf16Index)
       if (decls.some((d) => d.line === lineNo && d.name === name && d.declarationKind === declarationKind && d.column === column)) return
-      decls.push({ declarationKind, name, line: lineNo, column, endColumn: column + cpLen(name), scopeBlockIndex: scope, exported, ...(moduleSpecifier !== undefined ? { moduleSpecifier } : {}) })
+      const importedColumn = imported ? cpCol(origLine, imported.utf16Index) : undefined
+      decls.push({
+        declarationKind,
+        name,
+        line: lineNo,
+        column,
+        endColumn: column + cpLen(name),
+        scopeBlockIndex: scope,
+        exported,
+        ...(moduleSpecifier !== undefined ? { moduleSpecifier } : {}),
+        ...(imported && importedColumn !== undefined
+          ? { importedName: imported.name, importedColumn, importedEndColumn: importedColumn + cpLen(imported.name) }
+          : {})
+      })
     }
     const exportPrefix = /^\s*export\s+/.test(line)
     let m = /^\s*(?:export\s+)?(?:const|let|var)\s+(.+)$/.exec(line)
@@ -389,11 +412,27 @@ function scanDeclarations(originalLines: string[], codeLines: string[], blocks: 
       const moduleSpecifier = specMatch ? specMatch[1] : undefined
       const named = /\{([^}]+)\}/.exec(clause)
       if (named) {
+        let searchFrom = base + named.index + 1
         for (const part of named[1]!.split(',')) {
-          const name = part.trim().split(/\s+as\s+/).pop()?.trim()
+          const aliasMatch = /^\s*([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)\s*$/.exec(part)
+          if (aliasMatch) {
+            const importedName = aliasMatch[1]!
+            const localName = aliasMatch[2]!
+            const importedIdx = line.indexOf(importedName, searchFrom)
+            const localIdx = line.indexOf(localName, Math.max(importedIdx + importedName.length, searchFrom))
+            if (importedIdx >= 0 && localIdx >= 0) {
+              addAt('import', localName, localIdx, false, moduleSpecifier, { name: importedName, utf16Index: importedIdx })
+              searchFrom = localIdx + localName.length
+            }
+            continue
+          }
+          const name = part.trim()
           if (name && /^[A-Za-z_$][\w$]*$/.test(name)) {
-            const idx = line.indexOf(name, base + named.index)
-            addAt('import', name, idx, false, moduleSpecifier)
+            const idx = line.indexOf(name, searchFrom)
+            if (idx >= 0) {
+              addAt('import', name, idx, false, moduleSpecifier)
+              searchFrom = idx + name.length
+            }
           }
         }
       } else {
@@ -649,7 +688,10 @@ function parseSource(input: ParserAdapterInput, deps: { clock: { now(): string }
         column: raw.column,
         endColumn: raw.endColumn,
         exported: raw.exported,
-        ...(raw.moduleSpecifier !== undefined ? { moduleSpecifier: raw.moduleSpecifier } : {})
+        ...(raw.moduleSpecifier !== undefined ? { moduleSpecifier: raw.moduleSpecifier } : {}),
+        ...(raw.importedName !== undefined && raw.importedColumn !== undefined && raw.importedEndColumn !== undefined
+          ? { importedName: raw.importedName, importedColumn: raw.importedColumn, importedEndColumn: raw.importedEndColumn }
+          : {})
       })
     }
     // Invocations allocate/reconcile and resolve

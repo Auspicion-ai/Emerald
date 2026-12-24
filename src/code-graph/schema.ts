@@ -103,6 +103,9 @@ export interface DeclarationNode {
   readonly endColumn: number
   readonly exported: boolean
   readonly moduleSpecifier?: string
+  readonly importedName?: string
+  readonly importedColumn?: number
+  readonly importedEndColumn?: number
 }
 
 export interface InvocationNode {
@@ -182,6 +185,7 @@ export interface SymbolIndex {
   readonly byDocument: Map<string, Map<string, SymbolEntry>>
   readonly byName: Map<string, SymbolEntry[]>
   readonly diagnostics: IndexDiagnostic[]
+  readonly documentIdsByPath?: Readonly<Record<string, string>>
   readonly targets?: Map<string, SymbolRef>
   readonly relations?: readonly CodeRelation[]
 }

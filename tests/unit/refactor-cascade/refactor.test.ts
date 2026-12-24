@@ -14,6 +14,7 @@ import { authorDiffStage } from '../../../src/modules/emerald-refactor/diff-stag
 import { REFACTOR_MANIFEST } from '../../../src/modules/emerald-refactor/manifest.js'
 import { forestNodeIds } from '../../../src/modules/emerald-refactor/forest.js'
 import { makeClock, makeIds, makeReviewCtx, makeSink, FakeEvents, CORR, FIXED_NOW } from '../editor-ui/helpers.js'
+import { ReviewStore, ReviewBusEndpoint } from '../../../src/modules/emerald-editor/review-store.js'
 
 const FIXED_RANDOM = new Uint8Array(32).fill(0xab)
 const FIXED_TOKEN = 'ab'.repeat(32)
@@ -214,6 +215,7 @@ describe('refactor-cascade planner and tools', () => {
     // Sibling declaration b and its symbol id are preserved by previousGraph reconciliation.
     const bDecl = a.graph.declarations.find((d) => d.name === 'caller')
     expect(bDecl).toBeDefined()
+    expect(a.graph.declarations.find((d) => d.name === 'longName')?.symbolId).toBe('sym:5')
     const events = env.events.emitted.filter((e) => e.name === 'emerald.refactor.applied')
     expect(events.length).toBe(1)
     expect(JSON.stringify(events[0])).not.toContain('longName')
@@ -304,6 +306,47 @@ describe('refactor-cascade planner and tools', () => {
     expect(env.module.activePreviews()).toBe(0)
   })
 
+  it('refuses unresolved same-name invocation in a declaration-less file and never leaks tokens into forests', async () => {
+    const env = await makeEnv()
+    env.store.seedDoc('doc-a', 1, await env.parse('export function foo() { return 1; }\nexport function keep() { return 2; }\n', 'src/A.ts'))
+    env.store.seedDoc('doc-b', 1, await env.parse('foo();\n', 'src/B.ts'))
+    const preview = await env.module.previewRefactor({ projectId: 'prj-0001', documentId: 'doc-a', symbolId: 'sym:5', newName: 'renamed' }, trustedCtx({ tool: 'emerald.refactor.preview' }))
+    expect(!preview.ok && preview.refusal.name).toBe('UnresolvedReference')
+    expect(env.module.activePreviews()).toBe(0)
+    env.store.docs.delete('doc-b')
+    const okPreview = await env.module.previewRefactor({ projectId: 'prj-0001', documentId: 'doc-a', symbolId: 'sym:5', newName: 'renamed' }, trustedCtx({ tool: 'emerald.refactor.preview' }))
+    if (!okPreview.ok) throw new Error(JSON.stringify(okPreview))
+    const pane = authorRefactorPane(okPreview.value, { status: 'ready' })
+    const diff = authorDiffStage({ preview: okPreview.value, changedLines: [{ line: 1, text: 'export function renamed() { return 1; }', kind: 'changed' }] })
+    const serialized = JSON.stringify({ pane, diff })
+    expect(serialized).not.toContain(okPreview.value.previewToken)
+    expect(serialized).not.toContain(okPreview.value.previewToken.slice(0, 8))
+    expect(serialized).not.toContain('"previewToken"')
+  })
+
+  it('stages through the real editor-ui ReviewBusEndpoint and store', async () => {
+    const env = await makeEnv()
+    env.store.seedDoc('doc-a', 1, await env.parse('export function foo() { return 1; }\nexport function f() { return foo(); }\n', 'src/A.ts'))
+    const reviewStore = new ReviewStore({ clock: env.clock, ids: makeIds(100), logger: env.sink, events: env.events as never })
+    const endpoint = new ReviewBusEndpoint({ store: reviewStore, logger: env.sink, events: env.events as never, clock: env.clock, ids: makeIds(200) })
+    env.events.responder = (payload) => { void endpoint.onStageRequest(payload) }
+    const reviewedCtx = trustedCtx({
+      origin: 'mcp',
+      review: { policyEnabled: true, reviewGated: true, stageRequired: true, actingAgent: { principalId: 'principal-user', transport: 'window', tool: 'emerald.refactor.apply', correlationId: CORR } }
+    })
+    const preview = await env.module.previewRefactor({ projectId: 'prj-0001', documentId: 'doc-a', symbolId: 'sym:5', newName: 'longName' }, trustedCtx({ tool: 'emerald.refactor.preview' }))
+    if (!preview.ok) throw new Error(JSON.stringify(preview))
+    const staged = await env.module.applyRefactor({ previewToken: preview.value.previewToken }, reviewedCtx)
+    expect(staged.ok, JSON.stringify(staged)).toBe(true)
+    if (!staged.ok) return
+    expect((staged.value as any).status).toBe('review-required')
+    expect(reviewStore.size()).toBe(1)
+    const listed = reviewStore.list({})
+    expect(listed.rows.length).toBe(1)
+    expect(listed.rows[0]!.candidateChange).toMatchObject({ kind: 'refactor-cascade' })
+    expect(env.module.activePreviews()).toBe(0)
+  })
+
   it('stages Review Required apply over correlated event bus, consumes preview first, and propagates queue-full/refusals', async () => {
     const env = await makeEnv()
     env.store.seedDoc('doc-a', 1, await env.parse('export function foo() { return 1; }\nexport function f() { return foo(); }\n', 'src/A.ts'))
@@ -317,7 +360,7 @@ describe('refactor-cascade planner and tools', () => {
     env.events.responder = (payload, reply) => {
       captured = payload
       expect(env.module.activePreviews()).toBe(0)
-      reply({ ok: true, status: 'review-required', reviewId: 'rev-0123456789abcdef', highlights: [], targets: payload.target, expiresAt: '2026-01-01T01:00:00.000Z', correlationId: payload.correlationId, requestId: payload.requestId })
+      reply({ ok: true, status: 'review-required', reviewId: 'rev-0123456789abcdef', highlights: [{ documentId: 'doc-a', path: 'src/A.ts', ranges: [{ startLine: 1, endLine: 2 }] }], targets: payload.target, expiresAt: '2026-01-01T01:00:00.000Z', correlationId: payload.correlationId, ...(payload.requestId !== undefined ? { requestId: payload.requestId } : {}) })
     }
     const staged = await env.module.applyRefactor({ previewToken: preview.value.previewToken }, reviewedCtx)
     expect(staged.ok, JSON.stringify(staged)).toBe(true)
@@ -328,6 +371,7 @@ describe('refactor-cascade planner and tools', () => {
     expect(captured.target[0].priorState).toBe('existing')
     expect(captured.candidateChange.kind).toBe('refactor-cascade')
     expect(JSON.stringify(captured)).not.toContain(preview.value.previewToken)
+    expect(JSON.stringify(captured.candidateChange)).not.toContain('previewToken')
     expect(env.store.calls.some((c) => c.op === 'commitBatch')).toBe(false)
     expect(env.events.emitted.some((e) => e.name === 'emerald.refactor.applied')).toBe(false)
     // Replay consumed preview
@@ -337,7 +381,7 @@ describe('refactor-cascade planner and tools', () => {
     const preview2 = await env.module.previewRefactor({ projectId: 'prj-0001', documentId: 'doc-a', symbolId: 'sym:5', newName: 'another' }, trustedCtx({ tool: 'emerald.refactor.preview' }))
     if (!preview2.ok) throw new Error('preview2')
     env.events.responder = (_payload, reply) => {
-      reply({ ok: false, status: 'refused', refusal: { name: 'OversizeInput', subject: 'review-store', field: 'pendingReviews', detail: 'queue full at MAX_PENDING_REVIEWS' }, correlationId: CORR })
+      reply({ ok: false, status: 'refused', refusal: { name: 'OversizeInput', subject: 'review-store', field: 'pendingReviews', detail: 'queue full at MAX_PENDING_REVIEWS' }, correlationId: CORR, ...(env.events.lastStageRequest?.requestId !== undefined ? { requestId: env.events.lastStageRequest.requestId } : {}) })
     }
     const full = await env.module.applyRefactor({ previewToken: preview2.value.previewToken }, reviewedCtx)
     expect(!full.ok && full.refusal.name).toBe('OversizeInput')

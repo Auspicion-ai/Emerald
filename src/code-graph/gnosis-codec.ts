@@ -214,7 +214,8 @@ export function encodeGnosisGraph(input: unknown): Outcome<GnosisGraphWire> {
         column: d.column,
         endColumn: d.endColumn,
         exported: d.exported,
-        ...(d.moduleSpecifier !== undefined ? { moduleSpecifier: d.moduleSpecifier } : {})
+        ...(d.moduleSpecifier !== undefined ? { moduleSpecifier: d.moduleSpecifier } : {}),
+        ...(d.importedName !== undefined ? { importedName: d.importedName, importedColumn: d.importedColumn, importedEndColumn: d.importedEndColumn } : {})
       }))
     }
     for (const inv of invocations) {
@@ -525,7 +526,7 @@ export function decodeGnosisGraph(input: unknown): Outcome<SourceFileGraph> {
             !Number.isInteger(v.value.column) || !Number.isInteger(v.value.endColumn) || typeof v.value.exported !== 'boolean') {
           return refuse('GraphInvalid', gctx, { field: `/graph/nodes/${nodeId}/value` })
         }
-        const declValAllowed = new Set(['kind', 'declarationKind', 'name', 'symbolId', 'scopeBlockId', 'line', 'column', 'endColumn', 'exported', 'moduleSpecifier'])
+        const declValAllowed = new Set(['kind', 'declarationKind', 'name', 'symbolId', 'scopeBlockId', 'line', 'column', 'endColumn', 'exported', 'moduleSpecifier', 'importedName', 'importedColumn', 'importedEndColumn'])
         for (const k of Object.keys(v.value)) {
           if (!declValAllowed.has(k)) return refuse('GraphInvalid', gctx, { field: `/graph/nodes/${nodeId}/value/${k}` })
         }
@@ -543,7 +544,8 @@ export function decodeGnosisGraph(input: unknown): Outcome<SourceFileGraph> {
           column: v.value.column as number,
           endColumn: v.value.endColumn as number,
           exported: v.value.exported,
-          ...(typeof v.value.moduleSpecifier === 'string' ? { moduleSpecifier: v.value.moduleSpecifier } : {})
+          ...(typeof v.value.moduleSpecifier === 'string' ? { moduleSpecifier: v.value.moduleSpecifier } : {}),
+          ...(typeof v.value.importedName === 'string' ? { importedName: v.value.importedName, importedColumn: v.value.importedColumn as number, importedEndColumn: v.value.importedEndColumn as number } : {})
         })
       } else if (nodeId.startsWith('i:')) {
         if (!parent.startsWith('l:')) return refuse('GraphInvalid', gctx, { field: `/graph/nodes/${nodeId}`, detail: 'invocation parent must be line' })

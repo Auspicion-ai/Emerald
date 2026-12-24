@@ -347,7 +347,7 @@ export function validateGraph(input: unknown): Outcome<ValidatedGraph> {
     const raw = graphRaw.declarations[i]
     if (!isPlainObject(raw)) return refuse('InvalidArgument', gctx, { field: `/graph/declarations/${i}` })
     const dc = closed(raw,
-      ['id', 'parentLine', 'declarationKind', 'name', 'symbolId', 'scopeBlockId', 'line', 'column', 'endColumn', 'exported', 'moduleSpecifier'],
+      ['id', 'parentLine', 'declarationKind', 'name', 'symbolId', 'scopeBlockId', 'line', 'column', 'endColumn', 'exported', 'moduleSpecifier', 'importedName', 'importedColumn', 'importedEndColumn'],
       ['id', 'parentLine', 'declarationKind', 'name', 'symbolId', 'scopeBlockId', 'line', 'column', 'endColumn', 'exported'],
       gctx, `/graph/declarations/${i}`)
     if (!dc.ok) return dc
@@ -367,6 +367,15 @@ export function validateGraph(input: unknown): Outcome<ValidatedGraph> {
     }
     if (raw.declarationKind === 'import' && typeof raw.moduleSpecifier !== 'string') {
       return refuse('MissingField', gctx, { field: `/graph/declarations/${i}/moduleSpecifier`, detail: 'import declaration requires moduleSpecifier' })
+    }
+    if (raw.importedName !== undefined) {
+      if (raw.declarationKind !== 'import') return refuse('GraphInvalid', gctx, { field: `/graph/declarations/${i}/importedName`, detail: 'importedName only allowed on import declarations' })
+      if (typeof raw.importedName !== 'string' || raw.importedName.length === 0 || raw.importedName.length > 128) {
+        return refuse('InvalidArgument', gctx, { field: `/graph/declarations/${i}/importedName` })
+      }
+      if (!isInt(raw.importedColumn) || raw.importedColumn < 1 || !isInt(raw.importedEndColumn) || raw.importedEndColumn < raw.importedColumn + 1) {
+        return refuse('InvalidArgument', gctx, { field: `/graph/declarations/${i}/importedColumn` })
+      }
     }
     if (typeof raw.name !== 'string' || raw.name.length === 0 || raw.name.length > 128) {
       return refuse('InvalidArgument', gctx, { field: `/graph/declarations/${i}/name` })
@@ -406,7 +415,8 @@ export function validateGraph(input: unknown): Outcome<ValidatedGraph> {
       column: raw.column,
       endColumn: raw.endColumn,
       exported: raw.exported,
-      ...(typeof raw.moduleSpecifier === 'string' ? { moduleSpecifier: raw.moduleSpecifier } : {})
+      ...(typeof raw.moduleSpecifier === 'string' ? { moduleSpecifier: raw.moduleSpecifier } : {}),
+      ...(typeof raw.importedName === 'string' ? { importedName: raw.importedName, importedColumn: raw.importedColumn as number, importedEndColumn: raw.importedEndColumn as number } : {})
     }
     declarations.push(node)
     declById.set(node.id, node)

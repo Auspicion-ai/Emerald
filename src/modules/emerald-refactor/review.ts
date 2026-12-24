@@ -6,7 +6,14 @@ import { isRefusalName } from '../../shared/emerald/canonical.js'
 import { isPlainObject, validateId } from '../../shared/emerald/validate.js'
 import type { SourceFileGraph } from '../../code-graph/schema.js'
 import { redactDetail } from '../../shared/emerald/log.js'
-import { validateReviewId, type ReviewHighlightRange, type ReviewTarget } from '../../shared/emerald/review.js'
+import { validateIsoUtc } from '../../shared/emerald/validate.js'
+import {
+  validateReviewId,
+  validateReviewStageReply,
+  validateReviewStageResult,
+  type ReviewHighlightRange,
+  type ReviewTarget
+} from '../../shared/emerald/review.js'
 import type { FilePlan, PreviewFileRecord, RangeEdit, RefactorContext, RenameRequest } from './plan.js'
 import { emitEvent, subscribeEvent, type EventBus, type LimitOverrides, type RefusalLogger } from './events.js'
 
@@ -57,14 +64,21 @@ function mergeRanges(lines: readonly number[]): ReviewHighlightRange[] {
   return out
 }
 
+function limitFrom(limits: LimitOverrides | undefined, key: string): number {
+  const override = limits?.[key]
+  if (typeof override === 'number' && Number.isFinite(override) && override >= 0) return override
+  return limitValue(key)
+}
+
 export function buildReviewCandidate(
   files: readonly PreviewFileRecord[],
   request: RenameRequest,
-  ctx: CorrelationContext
+  ctx: CorrelationContext,
+  limits?: LimitOverrides
 ): Outcome<{ readonly candidate: RefactorReviewCandidate; readonly targets: ReviewTarget[] }> {
   try {
     if (!Array.isArray(files) || files.length === 0) return refuse('InvalidArgument', ctx, { field: 'files', detail: 'preview files required' })
-    if (files.length > limitValue('MAX_CASCADE_FILES')) return refuse('OversizeInput', ctx, { subject: 'MAX_CASCADE_FILES', detail: 'files exceed MAX_CASCADE_FILES' })
+    if (files.length > limitFrom(limits, 'MAX_CASCADE_FILES')) return refuse('OversizeInput', ctx, { subject: 'MAX_CASCADE_FILES', detail: 'files exceed MAX_CASCADE_FILES' })
     const copiedFiles: RefactorReviewCandidate['files'][number][] = []
     const targets: ReviewTarget[] = []
     for (const file of files) {
@@ -106,19 +120,20 @@ export function buildStageRequest(
   candidate: RefactorReviewCandidate,
   targets: readonly ReviewTarget[],
   ctx: RefactorContext,
-  clock: ClockPort
+  clock: ClockPort,
+  limits?: LimitOverrides
 ): Outcome<ReviewStageRequestPayload> {
   const corr: CorrelationContext = { correlationId: ctx.correlationId, ...(ctx.requestId !== undefined ? { requestId: ctx.requestId } : {}) }
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(ctx.correlationId)) return refuse('InvalidArgument', corr, { field: '/correlationId' })
   if (ctx.requestId !== undefined && !/^[A-Za-z0-9._:-]{8,128}$/.test(ctx.requestId)) return refuse('InvalidArgument', corr, { field: '/requestId' })
-  if (!Array.isArray(targets) || targets.length === 0 || targets.length > limitValue('MAX_CASCADE_FILES')) {
+  if (!Array.isArray(targets) || targets.length === 0 || targets.length > limitFrom(limits, 'MAX_CASCADE_FILES')) {
     return refuse('OversizeInput', corr, { subject: 'MAX_CASCADE_FILES', field: '/target', detail: 'target bounds invalid' })
   }
   const nowRaw = clock.now()
   const nowMs = Date.parse(nowRaw)
   if (!Number.isFinite(nowMs)) return refuse('InternalError', corr, { detail: 'clock unavailable' })
   const createdAt = new Date(nowMs).toISOString()
-  const expiresAt = new Date(nowMs + limitValue('MAX_PENDING_REVIEW_AGE_MS')).toISOString()
+  const expiresAt = new Date(nowMs + limitFrom(limits, 'MAX_PENDING_REVIEW_AGE_MS')).toISOString()
   const payload: ReviewStageRequestPayload = {
     kind: 'refactor-cascade',
     correlationId: ctx.correlationId,
@@ -145,7 +160,7 @@ export function buildStageRequest(
     expiresAt
   }
   try {
-    if (Buffer.byteLength(canonicalJsonString(payload), 'utf8') > limitValue('MAX_GRAPH_PAYLOAD_BYTES')) {
+    if (Buffer.byteLength(canonicalJsonString(payload), 'utf8') > limitFrom(limits, 'MAX_GRAPH_PAYLOAD_BYTES')) {
       return refuse('OversizeInput', corr, { subject: 'MAX_GRAPH_PAYLOAD_BYTES', detail: 'stage request exceeds MAX_GRAPH_PAYLOAD_BYTES' })
     }
   } catch {
@@ -204,6 +219,23 @@ export class ReviewStageClient {
     entry.resolve(outcome)
   }
 
+  private nowMs(): number {
+    try {
+      const raw = this.deps.clock?.now?.() ?? new Date().toISOString()
+      const ms = Date.parse(raw)
+      if (Number.isFinite(ms)) return ms
+    } catch { /* ignore */ }
+    return Date.now()
+  }
+
+  private refusalFromValidated(r: { readonly name: Parameters<typeof refuse>[0]; readonly subject?: string; readonly field?: string }): Refusal {
+    const spec: { subject?: string; field?: string; detail?: string } = {}
+    if (typeof r.subject === 'string' && r.subject.length > 0) spec.subject = redactDetail(r.subject, 128)
+    if (typeof r.field === 'string' && r.field.length > 0) spec.field = redactDetail(r.field, 32)
+    spec.detail = 'review staging refused'
+    return refuse(r.name, { correlationId: 'review-reply' }, spec).refusal
+  }
+
   onReply(payload: unknown): void {
     try {
       if (!isPlainObject(payload)) return
@@ -211,49 +243,80 @@ export class ReviewStageClient {
       if (typeof correlationId !== 'string') return
       const entry = this.pending.get(correlationId)
       if (!entry) return
-      // Request id mismatch leaves the reply ignored for a still-pending correlation.
-      if (entry.requestId !== undefined && payload.requestId !== undefined && payload.requestId !== entry.requestId) return
       const ctx = entry.ctx
-      if (payload.ok === true && payload.status === 'review-required') {
+      const keys = new Set(Object.keys(payload))
+      const only = (allowed: readonly string[]): boolean => [...keys].every((k) => allowed.includes(k))
+      const failMalformed = (field = '/stageReply'): void => {
+        this.finish(entry, refuse('InternalError', ctx, { field, detail: 'malformed stage reply' }))
+      }
+      // Canonical shared-contracts reply shape (flat fields); validated closed with expiry window.
+      if (typeof payload.ok === 'boolean') {
+        if (typeof payload.requestId === 'string' && entry.requestId !== undefined && payload.requestId !== entry.requestId) return
+        const checked = validateReviewStageReply(payload, ctx, {
+          correlationId,
+          ...(entry.requestId !== undefined ? { requestId: entry.requestId } : {}),
+          nowMs: this.nowMs()
+        })
+        if (!checked.ok) return failMalformed(checked.refusal.field)
+        if (checked.value.ok) {
+          return this.finish(entry, ok({
+            reviewId: checked.value.reviewId,
+            expiresAt: checked.value.expiresAt,
+            correlationId: checked.value.correlationId,
+            ...(checked.value.requestId !== undefined ? { requestId: checked.value.requestId } : {})
+          }))
+        }
+        const r = this.refusalFromValidated(checked.value.refusal)
+        return this.finish(entry, { ok: false, refusal: { ...r, correlationId: ctx.correlationId } })
+      }
+      // Legacy documented staged/refused shapes (closed key sets and validation).
+      if (payload.kind === 'staged') {
+        if (!only(['kind', 'correlationId', 'reviewId', 'expiresAt', 'requestId'])) return failMalformed()
+        if (entry.requestId !== undefined && payload.requestId !== undefined && payload.requestId !== entry.requestId) return
         const reviewId = validateReviewId(payload.reviewId, ctx)
-        if (!reviewId.ok) return this.finish(entry, refuse('InternalError', ctx, { field: '/reviewId', detail: 'malformed stage reply' }))
-        if (typeof payload.expiresAt !== 'string') return this.finish(entry, refuse('InternalError', ctx, { field: '/expiresAt', detail: 'malformed stage reply' }))
+        if (!reviewId.ok) return failMalformed('/reviewId')
+        const exp = validateIsoUtc(payload.expiresAt, ctx, '/expiresAt')
+        if (!exp.ok) return failMalformed('/expiresAt')
+        const expiresMs = Date.parse(exp.value)
+        const now = this.nowMs()
+        if (expiresMs <= now || expiresMs - now > limitValue('MAX_PENDING_REVIEW_AGE_MS')) return failMalformed('/expiresAt')
         return this.finish(entry, ok({
           reviewId: reviewId.value,
-          expiresAt: payload.expiresAt,
+          expiresAt: exp.value,
           correlationId,
           ...(typeof payload.requestId === 'string' ? { requestId: payload.requestId } : {})
         }))
       }
-      if (payload.kind === 'staged') {
-        const reviewId = validateReviewId(payload.reviewId, ctx)
-        if (!reviewId.ok) return this.finish(entry, refuse('InternalError', ctx, { field: '/reviewId', detail: 'malformed stage reply' }))
-        if (typeof payload.expiresAt !== 'string') return this.finish(entry, refuse('InternalError', ctx, { field: '/expiresAt', detail: 'malformed stage reply' }))
-        return this.finish(entry, ok({
-          reviewId: reviewId.value,
-          expiresAt: payload.expiresAt,
-          correlationId,
-          ...(typeof payload.requestId === 'string' ? { requestId: payload.requestId } : {})
-        }))
+      if (payload.kind === 'refused') {
+        if (!only(['kind', 'correlationId', 'refusal']) || !validRefusalObject(payload.refusal)) return failMalformed()
+        const r = payload.refusal
+        const name = r.name as Parameters<typeof refuse>[0]
+        const spec: { subject?: string; field?: string; detail?: string } = {}
+        if (typeof r.subject === 'string' && r.subject.length > 0) spec.subject = redactDetail(r.subject, 128)
+        if (typeof r.field === 'string' && r.field.length > 0) spec.field = redactDetail(r.field, 32)
+        spec.detail = 'review staging refused'
+        return this.finish(entry, refuse(name, ctx, spec))
       }
       if (payload.ok === true && isPlainObject(payload.result)) {
-        const r = payload.result as Record<string, unknown>
-        const reviewId = validateReviewId(r.reviewId, ctx)
-        if (!reviewId.ok) return this.finish(entry, refuse('InternalError', ctx, { field: '/reviewId', detail: 'malformed stage reply' }))
-        const expiresAt = typeof payload.expiresAt === 'string' ? payload.expiresAt
-          : new Date(Date.parse((this.deps.clock?.now?.() ?? new Date().toISOString())) + limitValue('MAX_PENDING_REVIEW_AGE_MS')).toISOString()
-        return this.finish(entry, ok({ reviewId: reviewId.value, expiresAt, correlationId }))
+        if (!only(['ok', 'requestId', 'correlationId', 'result'])) return failMalformed()
+        if (entry.requestId !== undefined && payload.requestId !== undefined && payload.requestId !== entry.requestId) return
+        const result = validateReviewStageResult(payload.result, ctx)
+        if (!result.ok) return failMalformed(result.refusal.field)
+        const expiresAt = new Date(this.nowMs() + limitValue('MAX_PENDING_REVIEW_AGE_MS')).toISOString()
+        return this.finish(entry, ok({ reviewId: result.value.reviewId, expiresAt, correlationId }))
       }
-      if ((payload.ok === false && payload.status === 'refused' && validRefusalObject(payload.refusal)) || (payload.kind === 'refused' && validRefusalObject(payload.refusal))) {
+      const legacyRefusal = (payload.ok === false && only(['ok', 'status', 'refusal', 'correlationId', 'requestId']) &&
+        (payload.status === undefined || payload.status === 'refused') && validRefusalObject(payload.refusal))
+      if (legacyRefusal) {
         const r = payload.refusal as Record<string, unknown>
         const name = r.name as Parameters<typeof refuse>[0]
         const spec: { subject?: string; field?: string; detail?: string } = {}
         if (typeof r.subject === 'string' && r.subject.length > 0) spec.subject = redactDetail(r.subject, 128)
-        if (typeof r.field === 'string' && r.field.length > 0) spec.field = redactDetail(r.field, 128)
-        if (typeof r.detail === 'string' && r.detail.length > 0) spec.detail = redactDetail(r.detail, limitValue('MAX_LOG_DETAIL_CHARS'))
+        if (typeof r.field === 'string' && r.field.length > 0) spec.field = redactDetail(r.field, 32)
+        spec.detail = 'review staging refused'
         return this.finish(entry, refuse(name, ctx, spec))
       }
-      return this.finish(entry, refuse('InternalError', ctx, { field: '/stageReply', detail: 'malformed stage reply' }))
+      return failMalformed()
     } catch {
       /* malformed replies must not throw */
     }

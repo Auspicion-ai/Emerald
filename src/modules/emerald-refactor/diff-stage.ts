@@ -1,6 +1,7 @@
 import { limitValue } from '../../shared/emerald/canonical.js'
 import { node, type ProvidentForest, type ProvidentNode } from './forest.js'
 import type { CascadePreview } from './plan.js'
+import { tokenHashPrefix } from './plan.js'
 
 export interface DiffToken {
   readonly start: number
@@ -69,7 +70,7 @@ export function authorDiffStage(input: DiffStageInput): ProvidentForest {
         path: input.path ?? '',
         changed: source.length,
         rendered: rows.length,
-        ...(input.preview ? { previewTokenHash: input.preview.previewToken.slice(0, 8) } : {})
+        ...(input.preview ? { previewTokenHash: tokenHashPrefix(input.preview.previewToken) } : {})
       },
       children: rows
     })

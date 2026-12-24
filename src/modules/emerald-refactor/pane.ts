@@ -35,7 +35,6 @@ export function authorRefactorPane(preview: CascadePreview | null, state: Refact
         status: state.status,
         count: preview?.files.length ?? 0,
         edits: preview?.totalEdits ?? 0,
-        ...(state.previewToken !== undefined ? { previewToken: state.previewToken } : {}),
         ...(state.selectedFile !== undefined ? { selectedFile: state.selectedFile } : {})
       }
     }),
