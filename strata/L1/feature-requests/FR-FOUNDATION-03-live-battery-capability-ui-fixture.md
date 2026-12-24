@@ -36,6 +36,15 @@ Add a documented, test-harness-only battery seam (not exposed to modules or MCP;
 
 Emerald continues to prove capability/revocation/key predicate logic with its canonical fixtures and real in-process bridge (`gnosis-store` and `editor-ui` real-bridge tests); live Electron rows remain reported partial until this harness seam is available, and no production code contains a bypass or fallback.
 
+
+
+## 5. 0.6.0 verification (2026-12-24)
+
+- Installed `provident-electron` is `0.6.0`, and npm `latest` is `0.6.0`.
+- `provident-electron/battery` (`dist/bin/battery-harness.mjs`) exports only the battery skeleton helpers (`declareCapabilities`, `capabilityViolation`, `waitFor`, `guardChild`); docs/guides do not document a test-only seam for capability/control lifecycle provisioning, opaque `InvocationHandle` driving, authored UI event dispatch/render-refusal observation, deterministic module/durable-family restart, or cross-module event-bus capture. `battery-host.mjs` ships as a dist file but is not the documented battery fixture API requested here.
+- 0.6.0 does add renderer event view/`render-refused` and trusted invocation context fields (`groups`, `sessionExpiresAt`, `mutatingToolNames`, `localOrigin`, `boundary`), which are useful production surfaces but not the test-only lifecycle/UI fixture seam.
+- **Disposition:** FR-FOUNDATION-03 remains OPEN under `^0.6.0`. Emerald's live Electron/Playwright rows and PWS-16 remain explicitly parked/partial (`foundation-battery-seam-unavailable`); no app-green claim.
+
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 

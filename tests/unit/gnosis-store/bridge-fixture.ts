@@ -20,7 +20,7 @@ export interface BridgeTestContext {
   close: () => Promise<void>
 }
 
-export async function makeTestBridge(bridgeOpts: { fencePolicy?: import('../../../src/shared/emerald/agent-fence.js').AgentFencePolicySnapshot | null } = {}): Promise<BridgeTestContext> {
+export async function makeTestBridge(bridgeOpts: { fencePolicy?: import('../../../src/shared/emerald/agent-fence.js').AgentFencePolicySnapshot | null; fencePolicyProvider?: (ctx: { correlationId: string }) => import('../../../src/shared/emerald/result.js').Outcome<import('../../../src/shared/emerald/agent-fence.js').AgentFencePolicySnapshot | null> } = {}): Promise<BridgeTestContext> {
   const engine = new FakeGnosisEngine()
   const sink: LogRecord[] = []
   const auth = new BridgeAuthState({
@@ -36,6 +36,7 @@ export async function makeTestBridge(bridgeOpts: { fencePolicy?: import('../../.
   const bridge = createGnosisBridge({
     engine, auth, now: () => nowMs,
     ...(bridgeOpts.fencePolicy !== undefined ? { fencePolicy: bridgeOpts.fencePolicy } : {}),
+    ...(bridgeOpts.fencePolicyProvider !== undefined ? { fencePolicyProvider: bridgeOpts.fencePolicyProvider } : {}),
     logger: (event, refusal) => {
       if (refusal) emitRefusal({ write: (r) => sink.push(r) }, 'gnosis-store', event, event, { name: refusal as never, correlationId: 'bridge' }, clock)
     }

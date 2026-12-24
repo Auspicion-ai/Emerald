@@ -10,7 +10,9 @@ import {
   type ReviewStageReply,
   type ReviewStageRequest,
   type ReviewStageResult,
-  type ReviewTarget
+  type ReviewTarget,
+  type AgentFenceReviewBinding,
+  type AgentFenceScopeSnapshot
 } from '../../shared/emerald/review.js'
 import { isPlainObject } from '../../shared/emerald/validate.js'
 import { emitEvent, subscribeEvent, type EventBus, type LimitOverrides, type RefusalLogger } from './events.js'
@@ -46,6 +48,8 @@ export interface StageRequestBuildInput {
   readonly resolvedNodes: readonly ResolvedNode[]
   readonly clock: ClockPort
   readonly limits?: LimitOverrides
+  readonly fence?: AgentFenceReviewBinding
+  readonly fenceScope?: AgentFenceScopeSnapshot
 }
 
 function limitFrom(limits: LimitOverrides | undefined, key: string): number {
@@ -194,6 +198,8 @@ export function buildFactStageRequest(input: StageRequestBuildInput): Outcome<{ 
     const frozenCandidate = deepCloneFreeze(input.candidate)
     const frozenTargets = deepCloneFreeze(targets.value)
     const payload: ReviewStageRequest = {
+      ...(input.fence !== undefined ? { fence: input.fence } : {}),
+      ...(input.fenceScope !== undefined ? { fenceScope: input.fenceScope } : {}),
       projectId: input.projectId,
       origin: input.origin,
       actingAgent: deepCloneFreeze(actingAgent),

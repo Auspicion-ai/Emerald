@@ -37,9 +37,9 @@
 ## Residual tracked items
 
 - Live Electron/Playwright fence session PWS-16 remains parked/partial under FR-FOUNDATION-03; no app-green claim.
-- Operator settings UI/file loader for `agentFencePolicy` is composition-injected in baseline; a dedicated settings panel surface is not part of this implementation unit.
+- Operator settings UI for `agentFencePolicy` remains a composition/foundation-settings surface; a bounded non-symlink file loader (`readAgentFencePolicyFile`) and dynamic `fencePolicyProvider` seams are implemented for gate/bridge composition.
 - Full fenced test-run scope metadata/read projection remains deferred; baseline default-denies fenced test tools.
-- Full request-scoped envelope adapter for wrapping MCP requests/event requests is represented by the closed `AgentFenceRequestEnvelope` on `ToolInvocation.requestFence` and the shared evaluator; external app adapter wiring remains an integration follow-up.
+- Closed scoped request adapter (`validateAgentScopedToolRequest`/`invokeAgentScopedTool`) is implemented for internal tool/event wrappers; external Runestone MCP transport wrapper wiring remains a host integration follow-up.
 - Some test-case prose still lists alternate refusal names; canonical mapping is authoritative and implementation returns exact names.
 
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->

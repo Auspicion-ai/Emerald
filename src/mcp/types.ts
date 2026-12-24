@@ -195,4 +195,5 @@ export interface ToolCatalogDeps {
   readonly catalog?: readonly CatalogEntry[]
   readonly fault?: FaultPredicate
   readonly fencePolicy?: AgentFencePolicySnapshot | null
+  readonly fencePolicyProvider?: (ctx: { readonly correlationId: string; readonly requestId?: string }) => Outcome<AgentFencePolicySnapshot | null>
 }

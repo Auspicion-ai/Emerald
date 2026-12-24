@@ -21,6 +21,7 @@ export interface GnosisBridgeOptions {
   readonly logger?: (event: string, refusal?: string) => void
   readonly maxRate?: number
   readonly fencePolicy?: AgentFencePolicySnapshot | null
+  readonly fencePolicyProvider?: (ctx: CorrelationContext) => Outcome<AgentFencePolicySnapshot | null>
 }
 
 export interface BridgeHandle {
@@ -564,7 +565,16 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
 
   function bridgeFence(ctx: ModuleAuthContext): Outcome<AgentFenceContext> {
     if (ctx.kind !== 'agent') return ok(inactiveAgentFenceContext())
-    const snapshot = opts.fencePolicy ?? null
+    let snapshot: AgentFencePolicySnapshot | null = opts.fencePolicy ?? null
+    if (typeof opts.fencePolicyProvider === 'function') {
+      try {
+        const supplied = opts.fencePolicyProvider(cleanCtx(ctx))
+        if (!supplied.ok) return supplied
+        snapshot = supplied.value
+      } catch {
+        return refuse('InternalError', ctx, { field: 'fencePolicy', detail: 'agent fence policy provider failed' })
+      }
+    }
     if (snapshot === null) return ok(inactiveAgentFenceContext())
     return resolveAgentFenceContext({
       snapshot,

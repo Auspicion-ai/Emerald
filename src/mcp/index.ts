@@ -45,6 +45,7 @@ export {
   validateChangeOrigin
 } from '../shared/emerald/review.js'
 export { validateBridgeControlAck } from '../shared/emerald/capability.js'
+export { validateAgentScopedToolRequest, invokeAgentScopedTool, type AgentScopedToolRequest } from './fence-adapter.js'
 
 export interface InvokeActionInput {
   readonly uiAction: string

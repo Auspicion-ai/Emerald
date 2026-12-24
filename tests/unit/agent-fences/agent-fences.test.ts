@@ -386,3 +386,72 @@ describe('gnosis-store bridge authoritative fence', () => {
     }
   })
 })
+
+describe('D-30 follow-ups: operator policy file, provider reload, and scoped adapter', () => {
+  it('loads a bounded operator fence policy file, rejects symlinks, and refreshes gate policy via provider', async () => {
+    const { mkdtemp, writeFile, symlink, rm } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const pathMod = await import('node:path')
+    const { readAgentFencePolicyFile } = await import('../../../src/shared/emerald/agent-fence-file.js')
+    const { invokeAgentScopedTool } = await import('../../../src/mcp/fence-adapter.js')
+    const dir = await mkdtemp(pathMod.join(tmpdir(), 'emerald-fence-'))
+    try {
+      const snapshot = makeSnapshot([{
+        policyId: 'fence-unitwriter-v1',
+        policyVersion: 1,
+        scopeKind: 'principal',
+        match: { principalIds: ['agent-unitwriter'] },
+        defaultAction: 'deny',
+        files: [fileRule()],
+        requestsAllowed: true
+      }])
+      const file = pathMod.join(dir, 'fence.json')
+      await writeFile(file, JSON.stringify(snapshot), { mode: 0o600 })
+      const loaded = await readAgentFencePolicyFile(file, ctx)
+      expect(loaded.ok && loaded.value?.policyDigest).toBe(snapshot.policyDigest)
+      const missing = await readAgentFencePolicyFile(pathMod.join(dir, 'missing.json'), ctx)
+      expect(missing.ok && missing.value).toBe(null)
+      const requiredMissing = await readAgentFencePolicyFile(pathMod.join(dir, 'missing.json'), ctx, { requireFile: true })
+      expect(!requiredMissing.ok && requiredMissing.refusal.name).toBe('ApprovalRequired')
+      const link = pathMod.join(dir, 'link.json')
+      await symlink(file, link)
+      const linked = await readAgentFencePolicyFile(link, ctx)
+      expect(!linked.ok && linked.refusal.name).toBe('PathOutsideProject')
+
+      // Provider reload: policy active first call, then removed -> next call unfenced.
+      let active: AgentFencePolicySnapshot | null = snapshot
+      const records: unknown[] = []
+      const calls: ToolContext[] = []
+      const agentHandle = makeHandle('agent-provider')
+      const humanHandle = makeHandle('human-provider')
+      const catalog = new ToolCatalog({
+        clock,
+        ids: { mint: (kind: string) => kind === 'correlation' ? CORR : `req-${kind}-0001` } as never,
+        log: { write: (r: unknown) => { records.push(r) } } as never,
+        principalResolver: {
+          resolve: (handle: InvocationHandle) => handle === agentHandle ? ok(agentPrincipal()) : ok(makePrincipal({ actorId: 'window-admin', transport: 'window', roles: ['admin'], kind: 'human', authorship: 'Operator', sessionId: 'session-admin' }))
+        },
+        fencePolicyProvider: () => ok(active)
+      })
+      for (const [mod, tools] of [['emerald-editor', ['emerald.file.read_source']], ['emerald-tests', ['emerald.tests.run']]] as const) {
+        const out = catalog.declare({ module: mod, tools: tools.map((tool) => registrationFor(tool, mod, async (args, c) => { calls.push(c); return ok({ tool, args }) }, { argSchema: schemaFor(tool) })) })
+        if (!out.ok) throw new Error(JSON.stringify(out))
+      }
+      const first = await catalog.invoke({ tool: 'emerald.tests.run', args: { documentId: 'doc-1' }, invocation: agentHandle, origin: 'mcp', correlationId: CORR })
+      expect(!first.ok && first.refusal.name).toBe('AgentFenceDenied')
+      active = null
+      const second = await catalog.invoke({ tool: 'emerald.file.read_source', args: { documentId: 'doc-1' }, invocation: agentHandle, origin: 'mcp', correlationId: CORR })
+      expect(second.ok).toBe(true)
+
+      // Scoped adapter validates the closed wrapper and forwards requestFence (narrowing only).
+      const scoped = await invokeAgentScopedTool(catalog, { tool: 'emerald.file.read_source', args: { documentId: 'doc-1' }, invocation: humanHandle, origin: 'human', requestFence: { schema: 'emerald-agent-fence/1', files: [{ projectId: 'prj-test', paths: ['src/a.ts'], read: { kind: 'deny' }, write: { kind: 'deny' } }] } }, ctx)
+      expect(scoped.ok).toBe(true)
+      const badScoped = await invokeAgentScopedTool(catalog, { tool: 'emerald.file.read_source', args: { documentId: 'doc-1' }, invocation: humanHandle, origin: 'human', requestFence: { schema: 'emerald-agent-fence/1', files: [] } }, ctx)
+      expect(!badScoped.ok && badScoped.refusal.name).toBe('InvalidArgument')
+      const extraScoped = await invokeAgentScopedTool(catalog, { tool: 'emerald.file.read_source', args: { documentId: 'doc-1' }, invocation: humanHandle, origin: 'human', fence: {} }, ctx)
+      expect(!extraScoped.ok && extraScoped.refusal.name).toBe('UnknownField')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})

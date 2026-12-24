@@ -35,9 +35,9 @@ import {
 import { computeReviewGateMetadata, validateReviewActionArgs, validateReviewActionAuthority } from './review.js'
 import type { CatalogEntry, ToolCatalogDeps, ToolContext, ToolGate, ToolInvocation, ToolOutcome } from './types.js'
 import { reviewActionForTool } from './parity.js'
-import { AGENT_FENCE_RESERVED_ARG_KEYS, inactiveAgentFenceContext, resolveAgentFenceContext, type AgentFenceContext } from '../shared/emerald/agent-fence.js'
+import { AGENT_FENCE_RESERVED_ARG_KEYS, inactiveAgentFenceContext, resolveAgentFenceContext, validateAgentFencePolicySnapshot, type AgentFenceContext } from '../shared/emerald/agent-fence.js'
 
-const ENVELOPE_KEYS = new Set(['tool', 'uiAction', 'args', 'invocation', 'origin', 'correlationId', 'requestId'])
+const ENVELOPE_KEYS = new Set(['tool', 'uiAction', 'args', 'invocation', 'origin', 'correlationId', 'requestId', 'requestFence'])
 const FENCE_RESERVED = new Set([...AGENT_FENCE_RESERVED_ARG_KEYS, 'fencePolicySnapshot', 'allowedProfiles', 'allowedPaths', 'allowedNodes', 'guardrails', 'guardrail', 'readOnly', 'writePaths', 'requestScope', 'scopeTag', 'scopeField'])
 const NON_REVIEW_RESERVED = new Set([...RESERVED_ARG_KEYS, ...FENCE_RESERVED, 'bulkAction', 'comment', 'reviewId', 'filter', 'reviewIdSnapshot', 'expectedCount'])
 
@@ -341,8 +341,22 @@ export function buildGate(
 
   // Step 5.5 D-30 agent work fence resolution/intersection before handler.
   let fence: AgentFenceContext
-  const snapshot = deps.fencePolicy ?? null
+  let snapshot = deps.fencePolicy ?? null
   const requestFence = (rawInput as Record<string, unknown>).requestFence
+  if (typeof deps.fencePolicyProvider === 'function') {
+    try {
+      const supplied = deps.fencePolicyProvider(corrCtx(corr))
+      if (!supplied.ok) return fail({ name: supplied.refusal.name, subject: tool, field: supplied.refusal.field, detail: supplied.refusal.detail })
+      snapshot = supplied.value
+      if (snapshot !== null) {
+        const checked = validateAgentFencePolicySnapshot(snapshot, corrCtx(corr))
+        if (!checked.ok) return fail({ name: checked.refusal.name, subject: tool, field: checked.refusal.field, detail: checked.refusal.detail })
+        snapshot = checked.value
+      }
+    } catch {
+      return fail({ name: 'InternalError', subject: tool, field: '/fencePolicy', detail: 'operator agent fence policy provider failed' })
+    }
+  }
   if (principal.kind === 'human' && origin === 'llm' && (snapshot !== null || requestFence !== undefined)) {
     return fail({ name: 'AgentFenceDenied', subject: tool, field: '/origin', detail: 'in-app agent work requires authenticated agent principal while fencing is enabled' })
   }

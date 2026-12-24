@@ -41,6 +41,15 @@ Either option must preserve the foundation invariant that no authority store rec
 
 Until this lands, editor-ui keeps the durable draft seam injectable for tests (`hydrateDrafts`, `hydrateDraftRecord`, `discardDraft`, `persistDraft`) and preserves all draft/conflict/refusal semantics in memory; automatic client→main restart persistence remains pending this foundation request.
 
+
+
+## 5. 0.6.0 verification (2026-12-24)
+
+- Installed `provident-electron` is `0.6.0`, and npm `latest` is `0.6.0`.
+- `node_modules/provident-electron/docs/guides/modules.md` §4 still states **"There is no main-half family write" (`D-585`)**; `ctx.store.write` on the main half is address-scoped to the host store, a durable main-half record belongs in `ctx.storage`, and a declared durable family lives in the REALM store written from the client half.
+- 0.6.0 adds capability-ring rotation, `service-status`, trusted invocation context fields (`groups`, `sessionExpiresAt`, `mutatingToolNames`, `localOrigin`, `boundary`), and renderer event view/`render-refused`; none provides the requested main/client family record door or client→main family sync primitive.
+- **Disposition:** FR-FOUNDATION-02 remains OPEN under `^0.6.0`. Emerald continues to keep durable draft persistence injectable and preserves in-memory/recovery/conflict semantics; no foundation workaround is claimed.
+
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
