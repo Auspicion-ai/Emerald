@@ -1,6 +1,6 @@
 # Emerald — Component Breakdown
 
-- **Status:** DRAFT (design corpus; rulings D-04/D-07/D-09/D-10/D-12/D-17 accepted 2026-12-22; D-19 Review Required component design wave applied; implementation/Playwright verification pending).
+- **Status:** DRAFT (design corpus; rulings D-04/D-07/D-09/D-10/D-12/D-17/D-19/D-30/D-31 recorded; D-19/D-30/D-31 component design waves applied with D-31 adversarial review fixes pending re-review; implementation/Playwright verification pending).
 - **Purpose:** one-page-per-subdivision elaboration of ownership, boundaries, data/state, external surfaces, dependencies, and implementation units. The canonical source for names/limits/refusals/tools/layout remains `strata/canonical/*.json`.
 
 ## 1. Runtime topology
@@ -10,7 +10,8 @@ Electron main (provident-electron host)                    Renderer (provident-s
   ├─ emerald-editor module      ─┐                           ├─ explorer/symbols panes
   ├─ emerald-refactor module     ├─ own tools + gnosis svc   ├─ editor stage (lines/tokens)
   ├─ emerald-intelligence module │  auth:'host-capability' + capability:{audience,scope,keyIdRef}   ├─ refactor diff stage
-  └─ emerald-tests module       ─┘                           ├─ search stage
+  ├─ emerald-tests module       ─┤                           ├─ search stage
+  └─ emerald-git module         ─┘                           ├─ git management pane
   ├─ gnosis-store library + loopback bridge process ── Gnosis engine (authority)
   ├─ shared-contracts pure library (types/ports/validation/log)
   ├─ code-graph pure library (schema/parser/export/symbols)
@@ -94,9 +95,9 @@ Foundation owns window/menu/zones/pane chrome/tabs/security/MCP transport/servic
 - **Key invariants:** layer separation (unit/integration/envelope/oracle/live-electron; docs layer in gate); no sibling internals/production imports; exact byte/SHA oracle; no wildcard expectations; fake markers only; deterministic seams; parks explicit; no writes outside temp roots.
 - **Implementation units:** fixtures/manifest -> comparators/assertions -> seams/fakes -> battery/live harness -> Playwright session runner/page objects -> parity/gate -> release evidence.
 
-### 2.10 `git-management` / `emerald-git` (GM, planned)
+### 2.10 `git-management` / `emerald-git` (GM)
 - **Boundary / purpose:** foundation module `emerald-git`: operator-approved local export-worktree Git management pane, local `GitPort` adapter/child-process hardening, status/diff/log/branches/stage/unstage/commit/checkout, export preview/apply (Gnosis→worktree), import preview/apply (worktree→Gnosis staged review), no network/credentials/remotes in first increment.
-- **Owns:** `src/modules/emerald-git/**` (planned).
+- **Owns:** `src/modules/emerald-git/**`.
 - **Provides:** `GitPort`; group `emerald-git`; tools status/diff/log/branches/stage/unstage/commit/checkout/export_preview/export_apply/import_preview/import_apply; pane `pane-emerald-git`; operator `git-profiles` settings consumer.
 - **Consumes:** shared-contracts Git types/validators, code-graph parse/validate/compile/projection, gnosis-store read-only service operations, mcp-contract gate/catalog, foundation event bus (D-23 review staging), operator Git profiles.
 - **Key invariants:** Gnosis sole code authority; no direct Gnosis writes from git-management; path/root jail under approved profile; child process argv allowlist/shell:false/hooks+filters+fsmonitor+credentials disabled; bounded output; no raw host paths/secrets; local-first no network; preview/apply single-use revalidation; homogeneous review items (modify batch/add single/delete single); deletion requires new approved committed-source delete operation; Git sync always staged; human self-approval allowance only for human-origin staging; fenced agents default-deny all Git tools in first increment.
@@ -116,6 +117,7 @@ Foundation owns window/menu/zones/pane chrome/tabs/security/MCP transport/servic
 4. **Wave 3 — runtime modules (parallel):** `editor-ui`, `refactor-cascade`, `ai-tooling`, `test-instrumentation`.
 5. **Wave 4 — harness/release:** `oracle-harness` (unit/integration/oracle/live/Playwright), packaging/preflight.
 6. **Feature wave — Review Required:** per-component briefs for D-19/D-20 before implementation; Playwright PWS-07/PWS-08 gates.
+7. **Feature wave — Git management (D-31):** `git-management` design applied with shared-contracts/code-graph/gnosis-store/mcp-contract/editor-ui/oracle-harness updates; implementation follows design re-review/freeze; PWS-17 live seam parked/partial under FR-FOUNDATION-03 when unavailable.
 
 No back-edges; shared contracts and canonical JSON are single source; sibling internals never imported.
 

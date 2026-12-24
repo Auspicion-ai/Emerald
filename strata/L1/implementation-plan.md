@@ -1,6 +1,6 @@
 # Emerald — L1 Implementation Plan
 
-- **Status:** FROZEN for implementation — design corpus rulings through D-28 recorded; `provident-electron` 0.6.0 (published 2026-12-24) supplies FR-FOUNDATION-01 host capability/control channel and 0.6.0 extensions; canonical `hostRange` pinned to `^0.6.0`; implementation started at unit 1 (shared-contracts).
+- **Status:** FROZEN for implementation — design corpus rulings through D-31 recorded; D-31 Git management design wave applied, adversarial review and final delta confirmations passed, frozen for implementation; `provident-electron` 0.6.0 (published 2026-12-24) supplies FR-FOUNDATION-01 host capability/control channel and 0.6.0 extensions; canonical `hostRange` pinned to `^0.6.0`; implementation started at unit 1 (shared-contracts).
 - **Date:** 2026-12-22
 - **Scope:** top-level architecture, product boundaries, decision register, dependency order, and freeze gates; implementation proceeds under the per-unit red→green→verify rule.
 - **Normative sources:** `strata/canonical/*.json` (single source), `strata/L1/module-map.md`, `strata/L1/e2e-test-plan.md`, `strata/L1/attack-surface-analysis.md`, `strata/L1/oracle-and-exceptions.md`, `strata/L1/L3-authoring-guide.md`.
@@ -37,9 +37,9 @@ Emerald is the coding application and agent harness of the Auspicion suite. It g
                     | mcp-contract gates |
                     +---------+----------+
                               |
-      +-----------+-----------+-----------+----------------+
-      |           |                       |                |
- editor-ui   refactor-cascade        ai-tooling      test-instrumentation
+      +-----------+-----------+-----------+----------------+----------------+
+      |           |                       |                |                |
+ editor-ui   refactor-cascade        ai-tooling      test-instrumentation  git-management
       \           |                       |                /
        \----------+-----------+-----------+---------------/
                               |
@@ -71,7 +71,7 @@ Accepted decisions are taken from the user brief or inherited constraints; propo
 - **D-11 (ACCEPTED, suite constraint):** Local-first. Embedding/attribution providers are optional local services (for example an operator-configured Ollama endpoint); absence degrades with named `ProviderUnavailable`, never a cloud dependency for core editing/persistence.
 - **D-12 (ACCEPTED, 2026-12-22):** First language slice is TypeScript/JavaScript. `code-graph` owns schema/codec/export compiler/`ParserPort`; alternate language adapters are separate foundation modules registering through the port, not branches in `code-graph` core.
 - **D-13 (ACCEPTED, inherited):** The Gnosis bridge adopts `engine-wire-contract.md` §14.5: spawn token over child stdout, Bearer header on every non-status route, fetch-based SSE reader, fail closed on 401. Because the foundation service door cannot add headers and Node fetch refuses GET bodies, Emerald's `gnosis-store` owns a POST-only loopback bridge; the bridge is the only caller of the engine and never leaks the token.
-- **D-14 (ACCEPTED, design):** Runtime modules are full-stack foundation modules: `emerald-editor`, `emerald-refactor`, `emerald-intelligence`, and `emerald-tests`. Shared pure libraries are bundled into each module; modules do not call each other directly, only via the event bus or their own tools. Each module that calls Gnosis declares its own `gnosis` service row pointing at the bridge.
+- **D-14 (ACCEPTED, design; amended by D-31):** Runtime modules are full-stack foundation modules: `emerald-editor`, `emerald-refactor`, `emerald-intelligence`, `emerald-tests`, and (D-31) `emerald-git`. Shared pure libraries are bundled into each module; modules do not call each other directly, only via the event bus or their own tools. Each module that calls Gnosis declares its own `gnosis` service row pointing at the bridge.
 - **D-15 (ACCEPTED, design):** The editor renders a bounded viewport of at most `MAX_EDITOR_VIEWPORT_LINES` line nodes from authored graph data. The authoritative file graph may be larger; off-screen lines are not rendered. Unsaved edit operations and buffer metadata are held in a module-owned draft record keyed by file document id and base revision, then submitted as one save operation.
 - **D-16 (ACCEPTED, design):** Verification is layered: pure unit, integration through declared ports, foundation envelope, and live assembled Electron legs. Envelope-green is never reported as app-green. Export determinism is a byte-identity oracle; all malformed inputs require a structured refusal log and no-mutation/no-throw assertions.
 - **D-17 (ACCEPTED, 2026-12-22):** Option A bridge module authentication/identity binding. **FR-FOUNDATION-01** requests host-issued per-activation capability/session identity; bridge rejects body caller/actor/authorship overrides and fails closed `Unauthenticated` now that `provident-electron` `^0.6.0` supplies host capability; connect/adopt mode forbidden. See `strata/L1/feature-requests/FR-FOUNDATION-01-authenticated-service-handle.md`.
@@ -79,7 +79,7 @@ Accepted decisions are taken from the user brief or inherited constraints; propo
 
 - **D-30 (ACCEPTED 2026-12-23):** Optional agent work fences — closed `emerald-agent-fence/1` policy snapshot (blanket + per-principal) and request-scoped narrowing envelope, intersection-only; immutable fence context enforced at `mcp-contract` gate, module handlers, and authoritative `gnosis-store` bridge; projection + default-deny reads; stable line-node anchor sections with insertion-stable reconciliation; review staging/approval fence lock; `AgentFenceDenied`, `MAX_FENCE_POLICIES`, `MAX_FENCE_RULES`, `MAX_FENCE_RANGES`, `MAX_FENCE_REQUEST_BYTES`, `AV-19..AV-21`, `ATK-E2E-13`. See `FR-EMERALD-02`.
 
-- **D-31 (ACCEPTED 2026-12-24):** Git management pane — new `git-management`/`emerald-git` module, pane `pane-emerald-git`, operator-approved export worktrees, local GitPort/child-process hardening, local-first parity, explicit two-way reviewed sync with homogeneous reviewed items, reviewed committed-source deletion path, always-staged Git sync import with human self-approval allowance, first-increment Git fence default-deny. Planning phase; canonical/L2/L3 design wave pending.
+- **D-31 (ACCEPTED 2026-12-24; design wave applied with adversarial review fixes):** Git management pane — new `git-management`/`emerald-git` module, pane `pane-emerald-git`, operator-approved export worktrees, local GitPort/child-process hardening (exhaustive config/attribute admission, optional locks disabled, trusted `GitProfileRootResolver`/`profileVersion`), local-first parity, explicit two-way reviewed sync with homogeneous reviewed items, per-file atomic guarded export writes with post-write verification, canonical-normalized EOL equivalence, reviewed committed-source deletion path requiring atomic engine batch delete (fail closed `OperationUnsupported` otherwise), always-staged Git sync import with trusted human-origin provenance/self-approval allowance, first-increment Git fence default-deny. Adversarial review and final delta confirmations passed; design wave frozen; no production code yet.
 
 ## 5. Implementation order after freeze
 
@@ -92,6 +92,7 @@ Accepted decisions are taken from the user brief or inherited constraints; propo
 7. `test-instrumentation` (debug run, per-test/per-line counts and times, stored test-run record).
 8. `ai-tooling` (embeddings, fact compilation, attribution, semantic search, grounded proposals).
 9. `oracle-harness` and packaging/release gate; live Electron battery; adversarial delta review.
+10. `git-management` (`emerald-git`) implementation wave after D-31 design re-review/freeze: contracts/profiles/root resolver -> GitPort admission/process/path jail -> local read/branch/commit/checkout tools -> export preview/apply -> import preview/apply + reviewed add/modify/delete staging -> pane/actions/parity -> oracle fixtures/real-git optional leg/PWS-17 park honesty.
 
 Each unit must produce a red test set before implementation, pass the trio/legs, receive an independent adversarial review, and record dispositions before the next unit starts.
 

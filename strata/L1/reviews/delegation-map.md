@@ -73,15 +73,16 @@
 | `test-instrumentation` | TI | test run/latest fence scope/default-deny/derived metadata | `strata/L2/test-instrumentation/` | authored (independent adversarial review pending/triage) |
 | `oracle-harness` | OH | fence fixtures/fakes/assertions/parity/review/PWS-16/AV-19..21 | `strata/L2/oracle-harness/` | authored (independent adversarial review pending/triage) |
 
-## Git management planning wave (D-31 / FR-EMERALD-03, 2026-12-24)
+## Git management design wave (D-31 / FR-EMERALD-03, 2026-12-24)
 
-| Component | Prefix | Planning scope | Output directory | Status |
-|---|---|---|---|---|
-| `git-management` | GM | new module/pane/GitPort/profiles/child-process/sync tools | `strata/L2/git-management/` | research complete; design brief pending |
-| `shared-contracts` | SC | GitPort/types/validators/review sync shapes/limits/refusals | `strata/L2/shared-contracts/` | research complete; design brief pending |
-| `mcp-contract` | MC | fifth module/group/tool admission/review/fence/parity | `strata/L2/mcp-contract/` | research complete; design brief pending |
-| `editor-ui` | EU | homogeneous Git review staging/approval/deletion/human staging rule | `strata/L2/editor-ui/` | research complete; design brief pending |
-| `code-graph` | CG | worktree parse/export/previousGraph/path/limits/fence projection | `strata/L2/code-graph/` | research complete; design brief pending |
-| `gnosis-store` | GS | read-only emerald-git authorization, deletion approval op, route/fence docs | `strata/L2/gnosis-store/` | research complete; design brief pending |
-| `oracle-harness` | OH | Git fixtures/fakes/vectors/battery/PWS-17/park honesty | `strata/L2/oracle-harness/` | research complete; design brief pending |
+| Component | Prefix | Design scope | Output directory | Author task | Reviewer / status |
+|---|---|---|---|---|---|
+| `git-management` | GM | new module/pane/GitPort/profiles/child-process/sync tools | `strata/L2/git-management/` | per-component design subagent | design applied; adversarial review 4 passes + final delta confirmations PASS |
+| `shared-contracts` | SC | GitPort/types/validators/review sync shapes/limits/refusals | `strata/L2/shared-contracts/` | per-component design subagent + coordinator type reconciliation | design applied; adversarial fixes applied; final delta confirmation PASS |
+| `mcp-contract` | MC | fifth module/group/tool admission/review/fence/parity | `strata/L2/mcp-contract/` | per-component design subagent | design applied; adversarial fixes applied; final delta confirmation PASS |
+| `editor-ui` | EU | homogeneous Git review staging/approval/deletion/human staging rule | `strata/L2/editor-ui/` | per-component design subagent | design applied; adversarial fixes applied; final delta confirmation PASS |
+| `code-graph` | CG | worktree parse/export/previousGraph/path/limits/fence projection | `strata/L2/code-graph/` | per-component design subagent | design applied; adversarial fixes applied; final delta confirmation PASS |
+| `gnosis-store` | GS | read-only emerald-git authorization, deletion approval op, route/fence docs | `strata/L2/gnosis-store/` | per-component design subagent | design applied; adversarial fixes applied; final delta confirmation PASS |
+| `oracle-harness` | OH | Git fixtures/fakes/vectors/battery/PWS-17/park honesty | `strata/L2/oracle-harness/` | per-component design subagent | design applied; adversarial fixes applied; final delta confirmation PASS |
 
+**Independent adversarial reviewers (read-only, 2026-12-24):** runtime-security pass (`git-management`/`shared-contracts`/`mcp-contract`), review/persistence/sync pass (`editor-ui`/`gnosis-store`/`code-graph`), cross-document/harness/canonical pass, dedicated attack-surface pass. Findings and dispositions recorded in `strata/L1/reviews/pass-D31-review.md`.

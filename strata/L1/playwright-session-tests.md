@@ -1,6 +1,6 @@
 # Emerald — Playwright Session Test Plan
 
-- **Status:** DRAFT design; Playwright harness belongs to `oracle-harness` (per-component design brief pending for implementation).
+- **Status:** DRAFT design; Playwright harness belongs to `oracle-harness` (PWS-01..15 spec/harness implemented; PWS-16 spec gap and PWS-17 Git pane spec/fixture remain pending implementation; live seam parking rules apply).
 - **Layer:** live assembled Electron — harness identifier `playwright` (distinct in the release gate from the `live-electron` process/preflight leg; both are required to pass), never envelope/unit. A green Playwright run is required for rendered UI claims (editor, review pane, filters, bulk actions, tabs, refactor diff, tests pane, auth/session).
 - **Scope:** Playwright drives real DOM events (click/type/keyboard/focus) in the Electron renderer while a parallel MCP client drives the same app; assertions compare rendered DOM, foundation graph nodes, Gnosis state, export bytes, and review/events.
 
@@ -21,7 +21,7 @@
 
 | ID | Session / flow | Key actions (real UI unless stated) | Oracle assertions | AV / battery |
 |---|---|---|---|---|
-| **PWS-01** | Fresh boot and layout | Launch fresh profile; wait readiness; inspect all panes/stage; assert no console errors | canonical panes/nodes rendered; editor/explorer/review/tests present; no secret markers; bridge fails closed `Unauthenticated` on invalid/missing capability (`provident-electron` `^0.5.0`) | AV-02, AV-11 / ATK-E2E-01, ATK-E2E-11 |
+| **PWS-01** | Fresh boot and layout | Launch fresh profile; wait readiness; inspect all panes/stage; assert no console errors | canonical panes/nodes rendered; editor/explorer/review/tests present; no secret markers; bridge fails closed `Unauthenticated` on invalid/missing capability (`provident-electron` `^0.6.0`) | AV-02, AV-11 / ATK-E2E-01, ATK-E2E-11 |
 | **PWS-02** | Project + import + editor render | Click new/open project; click import (operator profile); select fixture `a.ts`; open in editor | explorer row appears; editor shows numbered lines, token spans/classes, status/breadcrumb/tab; no filesystem write in import root | AV-03, AV-04 / ATK-E2E-03, ATK-E2E-04 |
 | **PWS-03** | Human edit/save/reopen/export | Click line/edit, type replacement, observe dirty badge, click Save; inspect receipt; reload/relaunch and reopen; click Export | save receipt revision/export sha/time; highlighting/unsaved cleared; editor lines reflect edit; reload same graph/export; no disk file | AV-05, AV-16 / ATK-E2E-02, ATK-E2E-12 |
 | **PWS-04** | UI/MCP parity edit | UI makes edit/save; MCP client makes equivalent edit on new revision; compare results | same handler/gate trace; identical `SaveReceipt` data/digest/parity class; MCP external change appears in UI via change feed/refresh | AV-01, AV-18 / ATK-E2E-10 |
@@ -48,6 +48,8 @@
 - Unit/integration/oracle suites remain separate gates; Playwright does not replace them and does not assert byte-export or graph equality alone (uses oracle comparators from `oracle-harness`).
 - Security: Playwright traces/screenshots must not persist secrets/tokens/cookies/host paths (fake markers only; trace redaction enabled); no real network beyond declared loopback service.
 
+- **PWS-17 FR-FOUNDATION-03 park rule:** live Electron/PWS-17 requires FR-FOUNDATION-03 live battery seam; if unavailable it is explicitly parked/partial (`status:'park'`, reason `foundation-battery-seam-unavailable`) and never reported app-green. Optional real-git integration parks narrowly with `git-unavailable` when host git is absent; fake GitPort fixtures never substitute for live evidence.
+
 <!-- BEGIN GENERATED CANONICAL REFERENCE -->
 > Generated from `strata/canonical/*.json` by `strata/tools/docs-generate.mjs`. Do not hand-edit.
 
@@ -57,5 +59,3 @@
 - **Provider ports:** `CodeStorePort`→`gnosis-store`, `CodeGraphPort`→`code-graph`, `ProjectFsPort`→`code-graph`, `EmbeddingPort`→`ai-tooling`, `AttributionPort`→`ai-tooling`, `TestRunnerPort`→`test-instrumentation`, `ToolCatalogPort`→`mcp-contract`, `CodeExportPort`→`code-graph`, `GitPort`→`git-management`.
 - **Canonical views:** `strata/canonical/generated/{contracts,refusals,limits,layout,faults,tokens,attack-vectors}.md`.
 <!-- END GENERATED CANONICAL REFERENCE -->
-
-- **PWS-17 park rule:** live Electron/PWS-17 requires FR-FOUNDATION-03 live battery seam; if unavailable it is explicitly parked/partial (`status:'park'`, reason `foundation-battery-seam-unavailable`) and never reported app-green. Optional real-git integration parks narrowly with `git-unavailable` when host git is absent; fake GitPort fixtures never substitute for live evidence.

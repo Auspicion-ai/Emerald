@@ -1,7 +1,7 @@
 {
   "schema": "emerald-canonical-contracts/1",
   "project": "Emerald",
-  "designStatus": "FROZEN for implementation (2026-12-24): rulings through D-29 recorded; provident-electron 0.6.0 supplies FR-FOUNDATION-01 host capability/control channel and 0.6.0 extensions (capability-ring rotation, service-status, trusted invocation context fields, renderer event view/render-refused); canonical hostRange ^0.6.0; implementation started at unit 1 shared-contracts.",
+  "designStatus": "FROZEN for implementation (2026-12-24): rulings through D-31 recorded; provident-electron 0.6.0 supplies FR-FOUNDATION-01 host capability/control channel and 0.6.0 extensions; canonical hostRange ^0.6.0; implementation started at unit 1 shared-contracts; D-31 Git management design wave applied with adversarial review fixes.",
   "foundation": {
     "host": "provident-electron",
     "hostRange": "^0.6.0",
@@ -42,7 +42,26 @@
       "batch": "POST /batch",
       "createFact": "POST /graph/facts",
       "updateFact": "POST /graph/facts/:fact_key/update",
-      "deleteFact": "POST /graph/facts/:fact_key/delete"
+      "deleteFact": "POST /graph/facts/:fact_key/delete",
+      "batchOperationSchema": {
+        "updateDocument": {
+          "op": "updateDocument",
+          "document_id": "string",
+          "base_revision": "integer",
+          "graph": "{nodes:Node[],edges:Edge[]}",
+          "title": "string",
+          "tags": "string[]"
+        },
+        "deleteDocument": {
+          "op": "deleteDocument",
+          "document_id": "string"
+        }
+      },
+      "batchAtomicDeleteSupport": {
+        "probe": "read-only GET /engine/status exposes capabilities.batchDeleteDocument:boolean; absent/false/unavailable means unsupported",
+        "supported": "one atomic POST /batch containing manifest updateDocument at base_revision plus deleteDocument commits both or neither",
+        "unsupported": "bridge fails closed OperationUnsupported with zero mutation; no manifest-first fallback or partial repair"
+      }
     },
     "reads": {
       "factList": "GET /wikis/:id/facts",
@@ -694,7 +713,7 @@
         "revise-all"
       ],
       "bulkComment": "optional shared comment per bulk action",
-      "bulkApproveAtomicity": "group by project into atomic batches; stale/conflict leaves items unchanged and listed",
+      "bulkApproveAtomicity": "non-Git refactor groups commit atomically by project; Git review items are individually atomic (modify batch approveStagedBatch, each add approveNewSourceDocument, each delete approveStagedDeletion) and never merged into one cross-item transaction; stale/conflict leaves item/group unchanged and listed and stops further groups; already committed items reported",
       "emptyState": "named empty state, no silent blank",
       "filters": [
         "agent",
@@ -739,7 +758,7 @@
         "chips": "emerald-review-filter-chips"
       }
     },
-    "designStatus": "component-design-applied (D-31 git management; adversarial review pending)",
+    "designStatus": "component-design-applied (D-31 git management; adversarial review fixes applied)",
     "events": [
       "emerald.review.staged",
       "emerald.review.approved",
@@ -831,7 +850,12 @@
         "emerald.git.import_apply"
       ],
       "allowSameHumanApproval": true,
-      "note": "Git sync import is always staged; a human window admin may approve their own staged Git import; agent/LLM/MCP self-approval remains denied"
+      "appliesToActions": [
+        "approve",
+        "approve-all"
+      ],
+      "provenance": "only trusted human window-admin origin/staging metadata verified by editor-ui; forged/untrusted producer or agent/LLM/MCP origin refused; bulk approve-all evaluates self-approval per item and never widens",
+      "note": "Git sync import is always staged; a human window admin may approve their own staged human-origin Git import for approve or per-item approve-all; agent/LLM/MCP self-approval remains denied"
     }
   },
   "hostCapability": {
@@ -969,10 +993,10 @@
     "policyOwner": "operator-approved Emerald service policy",
     "allowedModules": [
       "emerald-editor",
-      "emerald-refactor",
+      "emerald-git",
       "emerald-intelligence",
-      "emerald-tests",
-      "emerald-git"
+      "emerald-refactor",
+      "emerald-tests"
     ],
     "moduleOperations": {
       "emerald-editor": [
@@ -1464,10 +1488,10 @@
       "signature": "declaration signature span deterministic per code-graph; one-line declaration returns signature column prefix when derivable, otherwise fails closed; unsupported/ambiguous declaration refuses"
     },
     "reviewLock": {
-      "staging": "ReviewStageRequest/PendingReview carry closed fence?: AgentFenceReviewBinding and fenceScope?: AgentFenceScopeSnapshot (both required iff active fence; absent unfenced/human). Producers derive from trusted ctx.fence; editor-ui validates binding/scope against trusted current policy provider for actingAgent principal and validates candidate within scope before staging; bus producers cannot widen; zero authority mutation before approval",
-      "approval": "editor-ui re-resolves current operator fence for actingAgent principal, requires stored binding/scope still current (narrowing/revocation/any digest/policy/principal/request change -> stale ConflictError zero mutation), revalidates candidate within fence; human window-admin approval can commit only within fence and cannot widen; bulk approval whole-snapshot fence preflight any fence-invalid/stale item -> ConflictError zero commits",
+      "staging": "ReviewStageRequest/PendingReview carry closed fence?: AgentFenceReviewBinding only (opaque non-secret binding/digest; required iff active fence; absent unfenced/human). No effective scope rules, excluded paths, anchors, or policy body may appear on the event bus or in PendingReview; editor-ui re-derives and validates effective scope against the trusted current-policy provider for the acting-agent principal before staging/approval. Producers derive binding from trusted ctx.fence only; no InvocationHandle crosses the event bus or is retained across modules (D-21); trusted host-stamped StageDelivery provenance verifies producer/transport/principal/session/origin. Bus producers cannot widen; zero authority mutation before approval",
+      "approval": "editor-ui re-derives current operator effective scope for actingAgent principal and requires stored opaque binding still current (narrowing/revocation/any digest/policy/principal/request change -> stale ConflictError zero mutation); revalidates candidate within current scope; human window-admin approval can commit only within fence and cannot widen; bulk approval whole-snapshot preflight any fence-invalid/stale item -> ConflictError zero commits",
       "authority": "D-20 human-window-admin-only review actions remain unchanged and unfenced as reviewer actions; bridge approval routes remain human-only and reject fence fields",
-      "refusalMapping": "missing required binding/scope -> MissingField; malformed/forged/mismatched binding/scope -> InvalidArgument; candidate/scope outside fence -> AgentFenceDenied; current policy narrowing/revocation/digest/principal/request change -> ConflictError"
+      "refusalMapping": "missing required binding -> MissingField; malformed/forged/mismatched binding/provenance -> InvalidArgument; candidate/scope outside fence -> AgentFenceDenied; current policy narrowing/revocation/digest/principal/request change -> ConflictError; absent/untrusted delivery provenance -> NotAuthorized/InvalidArgument zero staging"
     },
     "policyDigest": "sha256_hex(UTF8(canonicalJsonString({schema,requireFenceForAgents,policies}))) over policies sorted deterministically by scopeKind then policyId, excluding approvedBy/approvedAt; request-scoped envelope digest hashes its closed constraints only; approval/policy fields are never taken from tool args",
     "refusal": "AgentFenceDenied",
@@ -1523,7 +1547,26 @@
       "requestScope",
       "scopeTag",
       "scopeField",
-      "profileIds"
+      "profileIds",
+      "effectiveFence",
+      "policySnapshot",
+      "fencePolicyDigest",
+      "requireFenceForAgents",
+      "allowedScopes",
+      "writeSections",
+      "readRanges",
+      "sectionAnchors",
+      "derivedScopes",
+      "requestConstraints",
+      "pathPrefixes",
+      "excludePaths",
+      "producerModule",
+      "principalKind",
+      "verified",
+      "principalId",
+      "transport",
+      "sessionId",
+      "delivery"
     ],
     "fenceDigest": "effective fence digest = sha256_hex(UTF8(canonicalJsonString({policyDigest, requestDigest: requestDigest ?? null}))) exposed as AgentFenceContext.fenceDigest; used for cache partitioning and review binding",
     "refusalMapping": {
@@ -1564,21 +1607,21 @@
     "module": "emerald-git",
     "subdivision": "git-management",
     "authority": "operator-approved local export worktrees only; Gnosis is sole code authority; no Git mutation of Gnosis except staged reviewed sync",
-    "profiles": "operator-owned snapshot (proposed <userData>/emerald-git-profiles.json mode 0600; human window admin settings/IPC only); opaque profileId/worktreeRootRef/projectId, allowed path prefixes/extensions, readOnly, optional operator commit author; absolute roots never in args/logs/events/render",
+    "profiles": "operator-owned snapshot (<userData>/emerald-git-profiles.json mode 0600, human window admin settings/IPC only, atomic validated reload, closed schema); opaque profileId/worktreeRootRef/gitDirRef/projectId, allowedPathPrefixes/allowedExtensions/excludePaths, readOnly, optional commitAuthor, approvedBy/approvedAt, and profileVersion/snapshot digest; opaque worktreeRootRef/gitDirRef resolved only through injected trusted GitProfileRootResolver into non-serializable no-follow root handles; absolute roots never in args/logs/events/render",
     "localFirst": "first increment forbids fetch/pull/push/clone/remote/submodule/network/credentials; missing/unsupported operation -> OperationUnsupported",
-    "childProcess": "fixed git executable + closed argv allowlist, shell:false, no caller options, sanitized env/config, hooks/filters/fsmonitor/attributes/credential helpers disabled or admission-refused, no-follow path jail under profile root, .git paths refused, per-profile lock, timeout and stdout/stderr caps, no raw stderr/argv/env/log leakage",
+    "childProcess": "fixed git executable + closed argv allowlist, shell:false, no caller options, sanitized env/config, GIT_OPTIONAL_LOCKS=0/--no-optional-locks for read tools, hooks/filters/fsmonitor/attributes/credential helpers/remotes/submodules disabled or admission-refused; admission resolves commondir/gitdir pointer and scans repo/common/worktree config (incl. config.worktree/include/includeIf), .git/info/attributes, tracked/untracked nested .gitattributes, hooks, alternates/promisor/partial-clone/remote/credential entries and rejects core.worktree/core.bare/unsafe settings; re-scan immediately before every spawn under per-profile lock; no-follow path jail under trusted profile root handle, .git paths refused, per-profile lock, timeout and stdout/stderr caps, no raw stderr/argv/env/log leakage",
     "sync": {
-      "export": "read Gnosis via CodeStorePort read-only + compile via CodeGraphPort; preview token; apply revalidates Gnosis revisions/graph hashes/export hashes + worktree expected hashes/absence; atomic worktree writes only; zero Gnosis writes",
-      "import": "read worktree via GitPort + Gnosis read-only; parse/validate via CodeGraphPort with committed previousGraph; preview token; apply revalidates and stages homogeneous review items over D-23 event bus to editor-ui; zero Gnosis mutation before approval",
+      "export": "read Gnosis via CodeStorePort read-only + compile via CodeGraphPort; preview result/record binds profileVersion, managed Gnosis revisions/graph hashes/export hashes, worktree expected state and planHash; apply accepts only previewToken, revalidates token/issuer/kind/profile/project/plan/profileVersion/fence, then writes worktree per-file atomically with mandatory closed guard union absent|sha256 and post-write re-read digest verification (ExportMismatch on drift); no global multi-file atomicity claim; residual external-writer check-to-rename race documented honestly; zero Gnosis writes Partial export failure (after at least one file written) emits bounded emerald.git.changed operation export-apply with changedCount and logs bounded writtenCount; refusal ExportMismatch/ProviderError carries no success receipt; clients refresh worktree status after any export_apply refusal. External concurrent writer racing admission/guard is a narrow accepted exception only for operator-approved exclusive profile roots (see L1 oracle-and-exceptions).",
+      "import": "read worktree via GitPort + Gnosis read-only; require complete non-truncated managed enumeration before classifying deletes (truncated -> OversizeInput zero staging); parse/validate via CodeGraphPort/code-graph public D-31 helpers with committed previousGraph; preview result/record binds profileVersion, worktree snapshot, Gnosis revisions/graph hashes, candidate hashes, conflict set and planHash; apply accepts only previewToken, revalidates token/issuer/kind/profile/project/plan/profileVersion/fence; applies zero mutation; stages homogeneous review items over D-23 event bus to editor-ui with deterministic per-item requestId idempotency keyed by (tool, correlationId, requestId, canonicalPayloadHash); same key+payload returns prior result, same key with differing payload -> InvalidArgument zero staging; no raw InvocationHandle crosses bus; host-stamped StageDelivery provenance verified; zero Gnosis mutation before approval",
       "reviewItems": {
-        "modify": "one batch review item approved via extended approveStagedBatch",
-        "add": "one review item per file approved via approveNewSourceDocument",
-        "delete": "one review item per file approved via new gnosis-store committed-source deletion operation approveStagedDeletion invoked only by editor-ui"
+        "modify": "one batch review item approved via extended approveStagedBatch with projectId/path/documentId manifest path binding revalidation and committed title/tags preservation",
+        "add": "one review item per file with bounded title/tags/manifestBaseRevision; synthetic pending documentId, zero baseRevision, zero graphHash sentinel; approved via approveNewSourceDocument with reserved-prefix tag rejection",
+        "delete": "one review item per file approved via new gnosis-store committed-source deletion operation approveStagedDeletion invoked only by editor-ui; canonical absentGraphHash sentinel and expectedCandidateGraphHash revalidated; duplicate/ambiguous manifest path or documentId refused"
       },
       "stagingPolicy": "emerald.git.import_apply is always staged for human approval; explicit human-origin staging allowance; human window admin may approve own staged Git import; agent/LLM/MCP self-approval denied",
-      "deletion": "reviewed committed-source deletion required; project-lock revalidates manifest base revision, document revision/graphHash, path binding; atomic manifest removal + document deletion + lost-reply reconciliation; no orphan-only delete reuse"
+      "deletion": "atomic engine manifest-removal + document deletion required (single atomic batch); engines without atomic batch delete fail closed OperationUnsupported with zero mutation; project-lock revalidates manifest base revision, unique path/documentId, document revision/graphHash/path binding; lost-reply reconciliation via deleted|reconciled receipt with deleted:true; no orphan-only delete reuse"
     },
-    "fences": "first increment default-denies all emerald.git.* tools for active agent fences before any Git/Store/CodeGraph call; human window UI unfenced; Git-specific fence scope deferred",
+    "fences": "first increment default-denies all emerald.git.* tools for active agent fences before any Git/Store/CodeGraph call; human window UI unfenced; Git-specific fence scope deferred; staged Git review binding revalidation and effective-scope re-derivation owned solely by editor-ui review handler; no effective scope rules/paths on bus/PendingReview, bridge/GS approval routes remain human-only and reject fence fields",
     "tools": [
       "emerald.git.status",
       "emerald.git.diff",
@@ -1702,7 +1745,10 @@
       "source",
       "diff",
       "stderr",
-      "stdout"
+      "stdout",
+      "worktree",
+      "realpath",
+      "section"
     ],
     "businessArgs": {
       "note": "Closed per-tool business args use `worktreePaths` for stage/unstage path lists because canonical agentFence.reservedArgKeys reserves `paths`; `path` (singular) is a validated project-relative business field where documented. Internal GitPort request fields are not tool business args.",
@@ -1718,6 +1764,21 @@
         "previewToken",
         "path"
       ]
+    },
+    "absentGraphHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "profileVersion": "opaque bounded digest/version derived from normalized operator GitProfileRecord incl. approvedBy/approvedAt; preview records bind it and apply revalidates; change invalidates preview (ConflictError)",
+    "pendingDocumentIdPrefix": "pending-",
+    "pendingDocumentIdFormula": "pending-<sha256(projectId:path).slice(0,24)>",
+    "reservedAuthorityTagPrefix": "emerald:",
+    "reservedAuthorityTagExact": "emerald",
+    "reservedAuthorityTagRule": "tag === 'emerald' || tag.startsWith('emerald:')",
+    "expectedCandidateGraphHashRefusal": "InvalidArgument field /expectedCandidateGraphHash when present but not absentGraphHash (closed-input validation before lock/engine); missing -> MissingField; stale/conflict state -> ConflictError",
+    "profileOverlapValidation": "GitProfileRootResolver.resolveSnapshot resolves all profile roots/gitDirs atomically; duplicate or overlapping roots/gitDirs across profiles are rejected GitProfileNotFound before snapshot publication/handles issued",
+    "candidateValidation": {
+      "language": "registered language required (unregistered -> UnsupportedLanguage); candidate language must equal candidateGraph.language else InvalidArgument field /language",
+      "tags": "tag === 'emerald' || tag.startsWith('emerald:') -> InvalidArgument field /tags",
+      "deleteSentinel": "candidateGraphHash === absentGraphHash; expectedCandidateGraphHash required in approveStagedDeletion and must equal absentGraphHash else InvalidArgument field /expectedCandidateGraphHash",
+      "modifyApproval": "ApproveStagedBatchInput discriminated union; Git modify ops forbid title/tags and preserve committed title/tags under project lock; unique manifest path/documentId binding required else ConflictError"
     }
   }
 }

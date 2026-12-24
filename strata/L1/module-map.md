@@ -1,6 +1,6 @@
 # Emerald — L1 Subdivision Map
 
-- **Status:** DRAFT (not frozen).
+- **Status:** DRAFT (design corpus; D-31 Git management design wave applied with adversarial review fixes pending re-review; implementation in progress under frozen canonical gates).
 - **Rule:** every dependency edge points to a provider declared in `shared-contracts`; the graph is acyclic. A subdivision never reads or writes a sibling's internal files or state.
 
 ## 1. Subdivision table
@@ -43,8 +43,7 @@ No back-edge is permitted. `code-graph` does not import `gnosis-store`; persiste
 | `emerald-refactor` | own tools, `gnosis` service, preview record | refactor pane, diff stage template | pane `pane-emerald-refactor`; template `diff`; tools `emerald.refactor.*` |
 | `emerald-intelligence` | own tools, `gnosis` service, optional embedding/attribution provider handles | attribution pane, search stage template | pane `pane-emerald-attribution`; template `search`; tools `emerald.search.semantic`, `emerald.attribution.*`, `emerald.fact.compile` |
 | `emerald-tests` | own tools, `gnosis` service, test runner child process | tests/probs panes, test rows | panes `pane-emerald-tests`, `pane-emerald-problems`; tools `emerald.tests.*` |
-
-| `emerald-git` | own tools, read-only `gnosis` service, GitPort child-process adapter, `git-profiles` operator settings/consumer | Git management pane, status/diff/branch/commit/sync actions | pane `pane-emerald-git`; group `emerald-git`; tools `emerald.git.*` (planned) |
+| `emerald-git` | own tools, read-only `gnosis` service, GitPort child-process adapter, `git-profiles` operator settings/consumer | Git management pane, status/diff/branch/commit/sync actions | pane `pane-emerald-git`; group `emerald-git`; tools `emerald.git.*` |
 
 Foundation's own `menus`, `workspace`, and `tiles` modules remain foundation-owned and are not re-authored. Module tool registration follows the host's manifest declaration rules: internal names are `module:<module>.<tool>`, public leaves use the boot-owned `emerald` namespace, and duplicate leaves refuse the whole module (`app-namespace-claimed`). No module calls another module directly.
 
@@ -57,10 +56,10 @@ Foundation's own `menus`, `workspace`, and `tiles` modules remain foundation-own
 - `ai-tooling` never mutates source files or refactor plans; it proposes facts/attributions through its own tools.
 - `test-instrumentation` never edits source; it records derived test-run documents/facts through `CodeStorePort`.
 - `mcp-contract` owns catalog/parity validation; feature modules own their tool handlers and UI action bindings.
-- `git-management` (planned `emerald-git`) owns only operator-approved export-worktree Git operations and a constrained local `GitPort`; it never writes Gnosis directly and stages explicit two-way sync import through D-23 to `editor-ui`/D-24 approval. Its `gnosis` service access is read-only; no network/remote/credential Git operations exist in the first increment.
+- `git-management` (`emerald-git`) owns only operator-approved export-worktree Git operations and a constrained local `GitPort`; it never writes Gnosis directly and stages explicit two-way sync import through D-23 to `editor-ui`/D-24 approval. Its `gnosis` service access is read-only; no network/remote/credential Git operations exist in the first increment.
 - Agent work fences (D-30) are a cross-cutting authority layer: `shared-contracts` owns the closed `emerald-agent-fence/1` model/validation/intersection/digest and pure predicates; `mcp-contract` resolves immutable fence context from the trusted invocation handle/request envelope and enforces gate pre-checks; `code-graph` owns insertion-stable anchor reconciliation, signature projection, and section-edit validation helpers; owning handlers enforce projections/edit/plan/derived scopes; `gnosis-store` bridge re-enforces operator policies on every store route; `editor-ui` locks review staging/approval to the fence. Human window UI and D-20 review actions remain unfenced.
 - `editor-ui` consumes `ProjectFsPort` (provided by `code-graph`) only through operator-configured `ImportProfile` roots; tool arguments never carry arbitrary host paths. Principal/role/groups come only from `PrincipalResolver` opaque handles, never from renderer-constructed objects.
-- D-17 bridge authentication/identity binding is ruled Option A (2026-12-22; FR-FOUNDATION-01); runtime modules declare `auth:'host-capability'` with the closed manifest request member `capability:{audience,scope,keyIdRef}` only after the foundation generic capability release and D-21/D-22 rulings; all bridge routes remain fail-closed `Unauthenticated` until then.
+- D-17 bridge authentication/identity binding is ruled Option A (2026-12-22; FR-FOUNDATION-01 addressed by `provident-electron` `^0.6.0`/D-29); runtime modules declare `auth:'host-capability'` with the closed manifest request member `capability:{audience,scope,keyIdRef}`; bridge routes fail closed `Unauthenticated` on missing/invalid capability or unavailable control channel.
 
 ## 5. Canonical single source
 

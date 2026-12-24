@@ -68,6 +68,8 @@ Source: `strata/canonical/contracts.json`. Regenerate with `node strata/tools/do
 | `createFact` | `POST /graph/facts` |
 | `updateFact` | `POST /graph/facts/:fact_key/update` |
 | `deleteFact` | `POST /graph/facts/:fact_key/delete` |
+| `batchOperationSchema` | `[object Object]` |
+| `batchAtomicDeleteSupport` | `[object Object]` |
 | `factList` | `GET /wikis/:id/facts` |
 | `factGet` | `GET /wikis/:id/facts/:fact_key` |
 | `nodes` | `GET /wikis/:id/nodes` |
@@ -94,7 +96,7 @@ Source: `strata/canonical/contracts.json`. Regenerate with `node strata/tools/do
 
 ## Review Required policy
 
-- Setting: `reviewRequired` (component-design-applied (D-31 git management; adversarial review pending)); origins llm, mcp
+- Setting: `reviewRequired` (component-design-applied (D-31 git management; adversarial review fixes applied)); origins llm, mcp
 - Queue pane: `pane-emerald-review`; filters: agent, tool, subdirectory, origin, targetDocument, status, timeRange, metadataSearch; bulk: approve-all, reject-all, revise-all
 - Review tools (human window admin / Emerald Operator authority only): emerald.review.approve, emerald.review.revise, emerald.review.reject, emerald.review.bulk; MCP exposed: false
 - Comment max: `MAX_REVIEW_COMMENT_CHARS`; pending limits: MAX_PENDING_REVIEWS, MAX_PENDING_REVIEW_AGE_MS, MAX_REVIEW_COMMENT_CHARS
