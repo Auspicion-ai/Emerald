@@ -121,6 +121,7 @@ export class FakeCodeStore implements CodeStorePort {
     failManifestAlways: false,
     failApproveStaged: false as false | string,
     failApproveNew: false as false | string,
+    failApproveDeletion: false as false | string,
     failApproveFact: false as false | string,
     failCreate: false as false | string,
     failReadFacts: false,
@@ -418,7 +419,19 @@ export class FakeCodeStore implements CodeStorePort {
 
   async approveStagedDeletion(input: any): Promise<Outcome<any>> {
     this.calls.push({ op: 'approveStagedDeletion', input })
-    return refuse('OperationUnsupported', this.corr(input), { subject: 'approveStagedDeletion', field: '/operation' })
+    if (this.flags.failApproveDeletion) return refuse(this.flags.failApproveDeletion as never, this.corr(input), { subject: input?.reviewId })
+    let project: StoredProject | undefined
+    for (const p of this.projects.values()) if (p.handle.projectId === input.projectId) { project = p; break }
+    if (!project) return refuse('ProjectNotFound', this.corr(input), { subject: input.projectId })
+    if (project.handle.revision !== input.manifestBaseRevision) return refuse('ConflictError', this.corr(input), { subject: input.reviewId })
+    const entry = project.files.get(input.path)
+    const doc = this.docs.get(input.documentId)
+    if (!entry || entry.documentId !== input.documentId || !doc) return refuse('ConflictError', this.corr(input), { subject: input.documentId })
+    if (doc.revision !== input.expectedRevision || (doc.graphHash || this.graphHash(doc.graph)) !== input.expectedGraphHash) return refuse('ConflictError', this.corr(input), { subject: input.documentId })
+    this.docs.delete(input.documentId)
+    project.files.delete(input.path)
+    project.handle = { ...project.handle, revision: project.handle.revision + 1 }
+    return ok({ documentId: input.documentId, projectId: input.projectId, path: input.path, manifestDocumentId: project.handle.manifestDocumentId, manifestRevision: project.handle.revision, status: 'deleted', deleted: true })
   }
 
   async approvePendingFact(input: ApprovePendingFactInput): Promise<Outcome<FactView>> {

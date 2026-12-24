@@ -25,8 +25,14 @@ import {
   type ReviewBulkSnapshot,
   type ReviewFilter,
   type ReviewTarget,
-  type TrustedCallerContext
+  type ReviewSelfApprovalInput,
+  type TrustedCallerContext,
+  validateGitReviewCandidate,
+  validateReviewTargetsForGitCandidate,
+  validateReviewTargetDeletionExtension,
+  type GitReviewCandidateKind
 } from '../../shared/emerald/review.js'
+import { GIT_ABSENT_GRAPH_HASH, validateApproveStagedDeletionInput, type StagedDeletionReceipt } from '../../shared/emerald/git.js'
 import { isPlainObject } from '../../shared/emerald/validate.js'
 import { resolveAgentFenceContext, type AgentFencePolicySnapshot, requireAgentFenceReviewCurrent } from '../../shared/emerald/agent-fence.js'
 import type { CodeGraphPort, CodeStorePort, ToolContext } from '../../shared/emerald/ports.js'
@@ -43,13 +49,19 @@ export interface ReviewActionResult {
   readonly agentPinged?: boolean
   readonly commentDelivered: boolean
   readonly feedback?: ReviewAgentFeedback
+  readonly deletionReceipt?: StagedDeletionReceipt
+}
+
+export interface ReviewBulkCommittedEntry {
+  readonly reviewId: string
+  readonly deletionReceipt?: StagedDeletionReceipt
 }
 
 export interface ReviewBulkResult {
   readonly bulkAction: ReviewBulkAction
   readonly snapshotCount: number
   readonly processedGroups: string[]
-  readonly committed: string[]
+  readonly committed: ReviewBulkCommittedEntry[]
   readonly stopGroup?: string
   readonly commentDeliveries: number
 }
@@ -82,6 +94,7 @@ interface CommentDelivery {
 
 interface InternalApproval {
   readonly targets: ReviewTarget[]
+  readonly deletionReceipt?: StagedDeletionReceipt
 }
 
 
@@ -227,6 +240,7 @@ function sha256Hex(text: string): string {
 
 export class ReviewActions {
   private readonly deps: ReviewActionsDeps
+  private lastGroupFailure: { readonly refusal: { readonly name: Parameters<typeof refuse>[0]; readonly subject?: string; readonly field?: string; readonly detail?: string; readonly correlationId: string } } | undefined
 
   constructor(deps: ReviewActionsDeps) {
     this.deps = deps
@@ -289,11 +303,28 @@ export class ReviewActions {
     action: 'approve' | 'reject' | 'revise' | 'bulk' | ReviewBulkAction,
     ctx: EditorActionContext | undefined,
     correlationId: string,
-    actingAgentPrincipalId?: string
+    actingAgentPrincipalId?: string,
+    selfApproval?: ReviewSelfApprovalInput
   ): Outcome<true> {
     const caller = callerFromCtx(ctx, correlationId)
     const mapped = action === 'bulk' ? 'approve-all' : action
-    return requireReviewActionAuthority(caller, mapped, actingAgentPrincipalId)
+    return requireReviewActionAuthority(caller, mapped, actingAgentPrincipalId, selfApproval)
+  }
+
+  private selfApprovalFor(review: PendingReview, action: 'approve' | 'approve-all'): ReviewSelfApprovalInput | undefined {
+    if (!isPlainObject(review.candidateChange)) return undefined
+    const kind = review.candidateChange.candidateKind
+    if (kind !== 'git-import-modify' && kind !== 'git-import-add' && kind !== 'git-import-delete') return undefined
+    const delivery = this.deps.store.getDelivery?.(review.reviewId)
+    return {
+      reviewOrigin: review.origin,
+      action,
+      tool: review.actingAgent.tool,
+      candidateKind: kind as GitReviewCandidateKind,
+      actingAgentPrincipalId: review.actingAgent.principalId,
+      actingAgentKind: (delivery?.principalKind ?? 'agent') as 'human' | 'agent',
+      delivery: delivery as never
+    }
   }
 
   private deliverFeedback(feedback: ReviewAgentFeedback | null): void {
@@ -924,6 +955,177 @@ export class ReviewActions {
     return ok(true)
   }
 
+  private async verifyGitManifestBinding(review: PendingReview, candidate: Record<string, unknown>, ctx: CorrelationContext): Promise<Outcome<true>> {
+    const project = await this.deps.codeStore.getProject({ projectId: review.projectId, correlationId: ctx.correlationId })
+    if (!project.ok) {
+      if (project.refusal.name === 'ProjectNotFound' || project.refusal.name === 'ConflictError') return refuse('ConflictError', ctx, { subject: review.reviewId, field: 'projectId', detail: 'review project unavailable' })
+      return project
+    }
+    const files = await this.deps.codeStore.listFiles({ wikiId: project.value.wikiId, correlationId: ctx.correlationId })
+    if (!files.ok) return files
+    const entries = files.value
+    const kind = candidate.candidateKind
+    if (kind === 'git-import-modify') {
+      const cFiles = candidate.files as any[]
+      for (let i = 0; i < cFiles.length; i += 1) {
+        const f = cFiles[i]
+        if (!isPlainObject(f)) return refuse('InvalidArgument', ctx, { subject: review.reviewId, field: `/candidateChange/files/${i}` })
+        const pathMatches = entries.filter((e) => e.path === f.path)
+        const docMatches = entries.filter((e) => e.documentId === f.documentId)
+        if (pathMatches.length !== 1 || docMatches.length !== 1 || pathMatches[0]!.documentId !== f.documentId || docMatches[0]!.path !== f.path) {
+          return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/manifest', detail: 'manifest path/documentId binding missing or ambiguous' })
+        }
+      }
+      return ok(true)
+    }
+    if (kind === 'git-import-add') {
+      if (typeof candidate.path !== 'string') return refuse('InvalidArgument', ctx, { subject: review.reviewId, field: '/candidateChange/path' })
+      if (entries.some((e) => e.path === candidate.path)) {
+        return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/manifest', detail: 'absent target path already bound' })
+      }
+      return ok(true)
+    }
+    if (kind === 'git-import-delete') {
+      if (typeof candidate.path !== 'string' || typeof candidate.documentId !== 'string') return refuse('InvalidArgument', ctx, { subject: review.reviewId, field: '/candidateChange' })
+      const pathMatches = entries.filter((e) => e.path === candidate.path)
+      const docMatches = entries.filter((e) => e.documentId === candidate.documentId)
+      if (pathMatches.length !== 1 || docMatches.length !== 1 || pathMatches[0]!.documentId !== candidate.documentId || docMatches[0]!.path !== candidate.path) {
+        return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/manifest', detail: 'manifest path/documentId binding missing or ambiguous' })
+      }
+      return ok(true)
+    }
+    return refuse('InvalidArgument', ctx, { subject: review.reviewId, field: '/candidateChange/candidateKind' })
+  }
+
+  private async approveByGitModify(
+    action: 'approve' | 'bulk',
+    review: PendingReview,
+    candidate: Record<string, unknown>,
+    ctx: CorrelationContext & { readonly requestId?: string; readonly actor?: string }
+  ): Promise<Outcome<InternalApproval>> {
+    const files = candidate.files as any[]
+    const targetByPath = new Map(review.target.map((t) => [t.path, t]))
+    const operations: any[] = []
+    for (let i = 0; i < files.length; i += 1) {
+      const f = files[i]
+      if (!isPlainObject(f) || typeof f.path !== 'string') return this.failure(action, 'InvalidArgument', ctx, { subject: review.reviewId, field: `/candidateChange/files/${i}` })
+      const target = targetByPath.get(f.path)
+      if (!target || target.documentId !== f.documentId || target.baseRevision !== f.baseRevision || target.graphHash !== f.graphHash || target.candidateGraphHash !== f.candidateGraphHash || target.changeKind !== 'modify' || target.priorState !== 'existing') {
+        return this.markStaleConflict(action, review.reviewId, ctx, 'staged modify candidate target mismatch')
+      }
+      const graphCheck = this.deps.graph.validateGraph({ graph: f.candidateGraph as never, correlationId: ctx.correlationId })
+      if (!graphCheck.ok) {
+        this.deps.store.markStale(review.reviewId, 'conflict', ctx)
+        return this.failFrom(action, ctx, graphCheck)
+      }
+      if (graphCheck.value.graphHash !== f.candidateGraphHash) return this.markStaleConflict(action, review.reviewId, ctx, 'staged modify candidate graph hash mismatch')
+      operations.push({ projectId: review.projectId, path: f.path, documentId: f.documentId, baseRevision: f.baseRevision, graph: f.candidateGraph, expectedGraphHash: target.graphHash, candidateGraphHash: target.candidateGraphHash })
+    }
+    if (operations.length !== review.target.length) return this.markStaleConflict(action, review.reviewId, ctx, 'staged modify operations do not cover all targets')
+    const approved = await this.deps.codeStore.approveStagedBatch({ reviewId: review.reviewId, correlationId: ctx.correlationId, candidateKind: 'git-import-modify', operations } as never)
+    if (!approved.ok) {
+      if (approved.refusal.name === 'ConflictError') return this.markStaleConflict(action, review.reviewId, ctx, 'staged modify approval conflict')
+      return this.failFrom(action, ctx, approved)
+    }
+    return ok({ targets: review.target.map((t) => ({ ...t })) })
+  }
+
+  private async approveByGitAdd(
+    action: 'approve' | 'bulk',
+    review: PendingReview,
+    candidate: Record<string, unknown>,
+    ctx: CorrelationContext & { readonly requestId?: string; readonly actor?: string }
+  ): Promise<Outcome<InternalApproval>> {
+    const target = review.target[0]
+    if (!target || target.priorState !== 'absent' || target.changeKind !== 'add') return this.markStaleConflict(action, review.reviewId, ctx, 'Git add target mismatch')
+    if (typeof candidate.path !== 'string' || typeof candidate.language !== 'string' || typeof candidate.title !== 'string' ||
+        typeof candidate.manifestBaseRevision !== 'number' || !Array.isArray(candidate.tags) || candidate.candidateGraph === undefined) {
+      return this.failure(action, 'InvalidArgument', ctx, { subject: review.reviewId, field: '/candidateChange', detail: 'malformed Git add candidate' })
+    }
+    const approved = await this.deps.codeStore.approveNewSourceDocument({
+      reviewId: review.reviewId,
+      projectId: review.projectId,
+      path: candidate.path,
+      language: candidate.language,
+      graph: candidate.candidateGraph as never,
+      title: candidate.title,
+      tags: candidate.tags as string[],
+      manifestBaseRevision: candidate.manifestBaseRevision,
+      correlationId: ctx.correlationId
+    })
+    if (!approved.ok) {
+      if (approved.refusal.name === 'ConflictError') return this.markStaleConflict(action, review.reviewId, ctx, 'Git add approval conflict')
+      if (approved.refusal.name === 'InvalidArgument' && approved.refusal.field === 'tags') {
+        return this.failure(action, 'InvalidArgument', ctx, { subject: review.reviewId, field: '/tags', detail: approved.refusal.detail ?? 'reserved authority tag' })
+      }
+      return this.failFrom(action, ctx, approved)
+    }
+    return ok({ targets: [{ ...target, documentId: approved.value.documentId }] })
+  }
+
+  private async approveByGitDelete(
+    action: 'approve' | 'bulk',
+    review: PendingReview,
+    candidate: Record<string, unknown>,
+    ctx: CorrelationContext & { readonly requestId?: string; readonly actor?: string }
+  ): Promise<Outcome<InternalApproval>> {
+    const target = review.target[0]
+    if (!target) return this.markStaleConflict(action, review.reviewId, ctx, 'Git delete target missing')
+    const ext = validateReviewTargetDeletionExtension(target, ctx)
+    if (!ext.ok) return this.failure(action, ext.refusal.name, ctx, { subject: review.reviewId, field: ext.refusal.field, detail: ext.refusal.detail })
+    if (candidate.candidateKind !== 'git-import-delete' || candidate.path !== target.path || candidate.documentId !== target.documentId ||
+        candidate.baseRevision !== target.baseRevision || candidate.graphHash !== target.graphHash ||
+        candidate.candidateGraphHash !== GIT_ABSENT_GRAPH_HASH || candidate.manifestBaseRevision !== target.manifestBaseRevision) {
+      return this.markStaleConflict(action, review.reviewId, ctx, 'Git delete candidate target mismatch')
+    }
+    const input = {
+      reviewId: review.reviewId,
+      correlationId: ctx.correlationId,
+      projectId: review.projectId,
+      documentId: target.documentId,
+      path: target.path!,
+      manifestBaseRevision: target.manifestBaseRevision!,
+      expectedRevision: target.baseRevision,
+      expectedGraphHash: target.graphHash,
+      expectedCandidateGraphHash: (candidate as any).candidateGraphHash
+    }
+    const validatedInput = validateApproveStagedDeletionInput(input, ctx)
+    if (!validatedInput.ok) return this.failFrom(action, ctx, validatedInput)
+    const approved = await this.deps.codeStore.approveStagedDeletion(validatedInput.value)
+    if (!approved.ok) {
+      if (approved.refusal.name === 'ConflictError') return this.markStaleConflict(action, review.reviewId, ctx, 'Git delete approval conflict')
+      if (approved.refusal.name === 'EngineUnavailable' || approved.refusal.name === 'EngineError') {
+        const project = await this.deps.codeStore.getProject({ projectId: review.projectId, correlationId: ctx.correlationId })
+        const files = project.ok ? await this.deps.codeStore.listFiles({ wikiId: project.value.wikiId, correlationId: ctx.correlationId }) : project
+        const doc = await this.deps.codeStore.getFileDocument({ documentId: target.documentId, correlationId: ctx.correlationId })
+        if (project.ok && files.ok) {
+          const entryAbsent = !files.value.some((f) => f.path === target.path && f.documentId === target.documentId)
+          const docAbsent = !doc.ok && doc.refusal.name === 'DocumentNotFound'
+          const landed = project.value.revision === validatedInput.value.manifestBaseRevision + 1 && entryAbsent && docAbsent
+          if (landed) {
+            return ok({
+              targets: [{ ...target }],
+              deletionReceipt: {
+                documentId: target.documentId,
+                projectId: review.projectId,
+                path: target.path!,
+                manifestDocumentId: project.value.manifestDocumentId,
+                manifestRevision: project.value.revision,
+                status: 'reconciled',
+                deleted: true
+              }
+            })
+          }
+          const nothingApplied = project.value.revision === validatedInput.value.manifestBaseRevision && !entryAbsent && doc.ok
+          if (!nothingApplied) return this.failFrom(action, ctx, refuse('EngineError', ctx, { subject: review.reviewId, field: '/deletion', detail: 'deletion approval outcome ambiguous' }))
+        }
+        return this.failFrom(action, ctx, refuse('EngineError', ctx, { subject: review.reviewId, field: '/deletion', detail: 'deletion approval unconfirmed' }))
+      }
+      return this.failFrom(action, ctx, approved)
+    }
+    return ok({ targets: [{ ...target }], deletionReceipt: approved.value })
+  }
+
   private async approveReviewInternal(
     action: 'approve' | 'reject' | 'revise' | 'bulk',
     review: PendingReview,
@@ -936,6 +1138,27 @@ export class ReviewActions {
     if (!verified.ok) return verified as Outcome<never> as unknown as Outcome<InternalApproval>
     const candidate = verified.value.candidate
     const reviewTool = review.actingAgent.tool
+    const gitKind = candidate.candidateKind
+    if (gitKind === 'git-import-modify' || gitKind === 'git-import-add' || gitKind === 'git-import-delete') {
+      if (reviewTool !== 'emerald.git.import_apply') {
+        return this.failure(action, 'InvalidArgument', ctx, { subject: review.reviewId, field: '/actingAgent/tool', detail: 'Git candidate requires emerald.git.import_apply' })
+      }
+      const validatedCandidate = validateGitReviewCandidate(candidate, ctx)
+      if (!validatedCandidate.ok) return this.failFrom(action, ctx, validatedCandidate)
+      if (validatedCandidate.value.projectId !== review.projectId) {
+        return this.failFrom(action, ctx, refuse('InvalidArgument', ctx, { subject: review.reviewId, field: '/candidateChange/projectId', detail: 'candidate projectId must match review projectId' }))
+      }
+      const targetsOk = validateReviewTargetsForGitCandidate(review.target, validatedCandidate.value, ctx)
+      if (!targetsOk.ok) return this.failFrom(action, ctx, targetsOk)
+      const manifestOk = await this.verifyGitManifestBinding(review, validatedCandidate.value as unknown as Record<string, unknown>, ctx)
+      if (!manifestOk.ok) {
+        if (manifestOk.refusal.name === 'ConflictError') return this.markStaleConflict(action, review.reviewId, ctx, 'Git manifest binding stale or ambiguous')
+        return this.failFrom(action, ctx, manifestOk)
+      }
+      if (gitKind === 'git-import-modify') return this.approveByGitModify(action as 'approve' | 'bulk', review, validatedCandidate.value as unknown as Record<string, unknown>, ctx)
+      if (gitKind === 'git-import-add') return this.approveByGitAdd(action as 'approve' | 'bulk', review, validatedCandidate.value as unknown as Record<string, unknown>, ctx)
+      return this.approveByGitDelete(action as 'approve' | 'bulk', review, validatedCandidate.value as unknown as Record<string, unknown>, ctx)
+    }
     if (this.isFactCandidate(candidate)) {
       if (reviewTool !== 'emerald.fact.compile' && reviewTool !== 'emerald.attribution.propose') {
         return this.failure(action, 'InvalidArgument', ctx, { subject: review.reviewId, field: '/candidateChange', detail: 'fact candidate tool mismatch' })
@@ -965,7 +1188,7 @@ export class ReviewActions {
       if (!parsed.ok) return this.failFrom(action, cctx, parsed)
       const review = await this.expireAndLookup(action, parsed.value.reviewId, cctx)
       if (!review.ok) return review as unknown as Outcome<ReviewActionResult>
-      const selfCheck = this.checkAuthority(action, ctx, cctx.correlationId, review.value.actingAgent.principalId)
+      const selfCheck = this.checkAuthority(action, ctx, cctx.correlationId, review.value.actingAgent.principalId, this.selfApprovalFor(review.value, 'approve'))
       if (!selfCheck.ok) return this.failFrom(action, cctx, selfCheck)
       const approved = await this.approveReviewInternal(action, review.value, cctx, true)
       if (!approved.ok) return approved as unknown as Outcome<ReviewActionResult>
@@ -978,7 +1201,8 @@ export class ReviewActions {
         status: 'approved',
         committedTargets: approved.value.targets,
         commentDelivered: delivered.commentDelivered,
-        ...(delivered.feedback !== undefined ? { feedback: delivered.feedback } : {})
+        ...(delivered.feedback !== undefined ? { feedback: delivered.feedback } : {}),
+        ...(approved.value.deletionReceipt !== undefined ? { deletionReceipt: approved.value.deletionReceipt } : {})
       })
     } catch {
       return this.failure(action, 'InternalError', cctx, { subject: typeof (args as any)?.reviewId === 'string' ? 'invalid-reviewId' : 'review-action', detail: 'review approve failed' })
@@ -1043,12 +1267,12 @@ export class ReviewActions {
   private async approveGroupAtomically(
     group: readonly PendingReview[],
     ctx: CorrelationContext & { readonly requestId?: string; readonly actor?: string }
-  ): Promise<Outcome<Array<{ readonly review: PendingReview; readonly targets: ReviewTarget[] }>>> {
+  ): Promise<Outcome<Array<{ readonly review: PendingReview; readonly targets: ReviewTarget[]; readonly deletionReceipt?: StagedDeletionReceipt }>>> {
     if (group.length === 1) {
       const review = group[0]!
       const approved = await this.approveReviewInternal('bulk', review, ctx, false)
       if (!approved.ok) return approved as unknown as Outcome<never>
-      return ok([{ review, targets: approved.value.targets }])
+      return ok([{ review, targets: approved.value.targets, ...(approved.value.deletionReceipt !== undefined ? { deletionReceipt: approved.value.deletionReceipt } : {}) }])
     }
     const candidates: Array<{ review: PendingReview; candidate: Record<string, unknown> }> = []
     let allSimple = true
@@ -1116,11 +1340,17 @@ export class ReviewActions {
       return ok(candidates.map(({ review }) => ({ review, targets: review.target.map((t) => ({ ...t })) })))
     }
     // Mixed/non-simple group: all targets were prevalidated above; commit entries in reviewId order.
-    const out: Array<{ readonly review: PendingReview; readonly targets: ReviewTarget[] }> = []
+    const out: Array<{ readonly review: PendingReview; readonly targets: ReviewTarget[]; readonly deletionReceipt?: StagedDeletionReceipt }> = []
     for (const { review } of candidates.slice().sort((a, b) => compareStrings(a.review.reviewId, b.review.reviewId))) {
       const approved = await this.approveReviewInternal('bulk', review, ctx, false)
-      if (!approved.ok) return approved as unknown as Outcome<never>
-      out.push({ review, targets: approved.value.targets })
+      if (!approved.ok) {
+        if (out.length > 0) {
+          this.lastGroupFailure = { refusal: approved.refusal }
+          return ok(out)
+        }
+        return approved as unknown as Outcome<never>
+      }
+      out.push({ review, targets: approved.value.targets, ...(approved.value.deletionReceipt !== undefined ? { deletionReceipt: approved.value.deletionReceipt } : {}) })
     }
     return ok(out)
   }
@@ -1143,7 +1373,7 @@ export class ReviewActions {
       const reviews = revalidated.value
       // Whole-snapshot self-approval check before any mutation.
       for (const review of reviews) {
-        const selfCheck = this.checkAuthority(action, ctx, cctx.correlationId, review.actingAgent.principalId)
+        const selfCheck = this.checkAuthority(action, ctx, cctx.correlationId, review.actingAgent.principalId, bulkAction === 'approve-all' ? this.selfApprovalFor(review, 'approve-all') : undefined)
         if (!selfCheck.ok) return this.failFrom(action, cctx, selfCheck)
       }
       let commentDeliveries = 0
@@ -1183,10 +1413,11 @@ export class ReviewActions {
       }
       const projectIds = [...groups.keys()].sort(compareStrings)
       const processedGroups: string[] = []
-      const committed: string[] = []
+      const committed: ReviewBulkCommittedEntry[] = []
       let stopGroup: string | undefined
       for (const projectId of projectIds) {
         const group = groups.get(projectId)!.sort((a, b) => compareStrings(a.reviewId, b.reviewId))
+        this.lastGroupFailure = undefined
         const groupResult = await this.approveGroupAtomically(group, cctx)
         if (!groupResult.ok) {
           stopGroup = projectId
@@ -1197,13 +1428,21 @@ export class ReviewActions {
           }
           return groupResult as unknown as Outcome<ReviewBulkResult>
         }
-        for (const { review, targets } of groupResult.value) {
+        for (const entry of groupResult.value) {
+          const { review, targets, deletionReceipt } = entry
           this.deps.store.remove(review.reviewId)
           this.emitLifecycle('emerald.review.approved', 'approve', review, { committedTargets: targets })
           delivered(comment !== undefined, this.emitCommentAndFeedback('approve', review, comment, cctx))
-          committed.push(review.reviewId)
+          committed.push({ reviewId: review.reviewId, ...(deletionReceipt !== undefined ? { deletionReceipt } : {}) })
         }
         processedGroups.push(projectId)
+        const groupFailure: any = (this as any).lastGroupFailure
+        if (groupFailure !== undefined) {
+          ;(this as any).lastGroupFailure = undefined
+          stopGroup = projectId
+          if (groupFailure.refusal.name === 'ConflictError') { this.logRefusal(action, groupFailure.refusal, cctx); break }
+          return groupFailure.refusal as unknown as Outcome<ReviewBulkResult>
+        }
       }
       return ok({
         bulkAction,

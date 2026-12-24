@@ -98,6 +98,7 @@ export interface GnosisEngine {
   readFacts(wikiId: string, input: { readonly factKey?: string; readonly prefix?: string; readonly limit: number; readonly offset?: number }, ctx: CorrelationContext): Promise<Outcome<readonly EngineFactView[]>>
   getOntology(ctx: CorrelationContext): Promise<Outcome<unknown>>
   ontologyPost(path: string, body: unknown, ctx: CorrelationContext): Promise<Outcome<unknown>>
+  status?(ctx: CorrelationContext): Promise<Outcome<{ readonly capabilities?: { readonly batchDeleteDocument?: boolean } }>>
 }
 
 export function toEngineGraph(wire: GnosisGraphWire): EngineGraph {
@@ -223,7 +224,7 @@ export function createHttpGnosisEngine(opts: HttpEngineOptions): GnosisEngine {
   const maxBytes = opts.maxResponseBytes ?? ENGINE_MAX_RESPONSE_BYTES
   const timeoutMs = opts.timeoutMs ?? 15000
   const origin = normalizeLoopbackOrigin(opts.baseUrl)
-  type CallOpts = { readonly notFound?: RefusalName; readonly allow404?: boolean; readonly sse?: boolean; readonly body?: unknown }
+  type CallOpts = { readonly notFound?: RefusalName; readonly allow404?: boolean; readonly sse?: boolean; readonly body?: unknown; readonly noAuth?: boolean }
   const call = async <T>(method: 'GET' | 'POST' | 'DELETE', route: string, body: unknown, ctx: CorrelationContext, callOpts: CallOpts = {}): Promise<Outcome<T>> => {
     if (!origin) return refuse('InvalidArgument', ctx, { field: 'baseUrl', detail: 'engine endpoint must be a loopback HTTP origin' })
     const controller = new AbortController()
@@ -243,7 +244,7 @@ export function createHttpGnosisEngine(opts: HttpEngineOptions): GnosisEngine {
         method,
         redirect: 'manual',
         headers: {
-          authorization: `Bearer ${opts.token}`,
+          ...(callOpts.noAuth ? {} : { authorization: `Bearer ${opts.token}` }),
           'content-type': 'application/json',
           accept: callOpts.sse ? 'text/event-stream' : 'application/json',
           'x-provident-correlation': ctx.correlationId
@@ -397,6 +398,7 @@ export function createHttpGnosisEngine(opts: HttpEngineOptions): GnosisEngine {
       return call('GET', `/wikis/${encodeURIComponent(wikiId)}/facts?${params.toString()}`, undefined, ctx, { notFound: 'WikiNotFound' })
     },
     getOntology: (ctx) => call('GET', '/ontology', undefined, ctx),
-    ontologyPost: (path, body, ctx) => call('POST', path, body, ctx, { notFound: 'InvalidArgument' })
+    ontologyPost: (path, body, ctx) => call('POST', path, body, ctx, { notFound: 'InvalidArgument' }),
+    status: (ctx) => call('GET', '/engine/status', undefined, ctx, { noAuth: true })
   }
 }

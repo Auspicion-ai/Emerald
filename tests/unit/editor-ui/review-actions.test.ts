@@ -321,7 +321,7 @@ describe('editor review actions: staged refactor, facts, bulk', () => {
     if (result.ok) {
       expect(result.value.snapshotCount).toBe(3)
       expect(result.value.processedGroups).toEqual(['prj-aaa', 'prj-bbb', 'prj-ccc'])
-      expect(result.value.committed).toEqual([a.reviewId, b.reviewId, c.reviewId])
+      expect(result.value.committed).toEqual([{ reviewId: a.reviewId }, { reviewId: b.reviewId }, { reviewId: c.reviewId }])
     }
     expect(env.store.docs.get('doc-a')!.revision).toBe(2)
     expect(env.store.docs.get('doc-b')!.revision).toBe(2)
@@ -345,7 +345,7 @@ describe('editor review actions: staged refactor, facts, bulk', () => {
     }, makeReviewCtx({ tool: 'emerald.review.bulk' }))
     expect(partial.ok).toBe(true)
     if (partial.ok) {
-      expect(partial.value.committed).toEqual([a2.reviewId])
+      expect(partial.value.committed).toEqual([{ reviewId: a2.reviewId }])
       expect(partial.value.stopGroup).toBe('prj-bbb')
       expect(partial.value.processedGroups).toEqual(['prj-aaa'])
     }

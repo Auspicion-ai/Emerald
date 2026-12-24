@@ -36,7 +36,7 @@ import type {
 } from '../shared/emerald/ports.js'
 import { ok, refuse, type Authorship, type ClockPort, type CorrelationContext, type InvocationHandle, type Outcome, type Refusal } from '../shared/emerald/result.js'
 import { isPlainObject, validateId, validateProjectPath } from '../shared/emerald/validate.js'
-import { validateApproveStagedDeletionInput } from '../shared/emerald/git.js'
+import { validateApproveStagedDeletionInput, validateStagedDeletionReceipt } from '../shared/emerald/git.js'
 import { validateGraph } from '../code-graph/validate.js'
 import type { SourceFileGraph } from '../code-graph/schema.js'
 import { normalizeAttestation, normalizeQueryCitation, validateQueryFilters } from './validate-query.js'
@@ -58,6 +58,7 @@ export type BridgeRoute =
   | '/emerald-store/commit-batch'
   | '/emerald-store/approve-new-source-document'
   | '/emerald-store/approve-staged-batch'
+  | '/emerald-store/approve-staged-deletion'
   | '/emerald-store/approve-pending-fact'
   | '/emerald-store/changes'
   | '/emerald-store/query'
@@ -233,7 +234,7 @@ function validateTags(value: unknown, ctx: CorrelationContext): Outcome<string[]
   for (let i = 0; i < value.length; i += 1) {
     const tag = value[i]
     if (typeof tag !== 'string' || tag.length === 0 || tag.length > 128) return refuse('InvalidArgument', ctx, { field: `tags/${i}` })
-    if (RESERVED_TAGS.some((p) => tag === p || tag.startsWith(p))) return refuse('InvalidArgument', ctx, { field: 'tags', detail: 'reserved-prefix tag' })
+    if (tag === 'emerald' || tag.startsWith('emerald:')) return refuse('InvalidArgument', ctx, { field: 'tags', detail: 'reserved authority tag' })
     out.push(tag)
   }
   return ok(out)
@@ -366,7 +367,7 @@ export class GnosisCodeStore implements CodeStorePort {
     const publicOps = new Set<string>([
       'openProject', 'getProject', 'listProjects', 'listFiles', 'getFileDocument', 'getFileDocuments',
       'readDocumentNode', 'createSourceDocument', 'deleteSourceDocument', 'commitFile', 'commitBatch', 'approveNewSourceDocument',
-      'approveStagedBatch', 'approvePendingFact', 'subscribeChanges', 'query', 'readFacts', 'createFact',
+      'approveStagedBatch', 'approveStagedDeletion', 'approvePendingFact', 'subscribeChanges', 'query', 'readFacts', 'createFact',
       'writeDerivedDocument', 'readDerivedDocuments'
     ])
     const target = this
@@ -747,19 +748,72 @@ export class GnosisCodeStore implements CodeStorePort {
   async approveStagedBatch(input: ApproveStagedBatchInput): Promise<Outcome<BatchReceipt>> {
     const ctx: CorrelationContext = { correlationId: input?.correlationId ?? 'unknown' }
     if (!isPlainObject(input)) return refuse('InvalidArgument', ctx, { field: '/' })
-    const c = closed(input, ['reviewId', 'operations', 'correlationId'], ['reviewId', 'operations', 'correlationId'], ctx)
+    const c = closed(input, ['reviewId', 'operations', 'candidateKind', 'correlationId', 'requestId', 'actor'], ['reviewId', 'operations', 'correlationId'], ctx)
     if (!c.ok) return c
     const corr = validateCorr(input, ctx)
     if (!corr.ok) return corr
     const rid = validateReviewId(input.reviewId, ctx)
     if (!rid.ok) return rid
-    return this.validateAndSendBatch('approveStagedBatch', '/emerald-store/approve-staged-batch', input.operations, false, { reviewId: rid.value }, { correlationId: corr.value })
+    const kind = (input as any).candidateKind
+    if (kind !== undefined && kind !== 'refactor-cascade' && kind !== 'git-import-modify') {
+      return refuse('InvalidArgument', ctx, { field: 'candidateKind' })
+    }
+    if (kind === 'git-import-modify') {
+      if (!Array.isArray((input as any).operations) || (input as any).operations.length === 0) return refuse('InvalidArgument', ctx, { field: 'operations' })
+      if ((input as any).operations.length > limitValue('MAX_CASCADE_FILES')) return refuse('CascadeLimitExceeded', ctx, { field: 'operations' })
+      const ops: any[] = []
+      let projectId: string | undefined
+      const seen = new Set<string>()
+      for (let i = 0; i < (input as any).operations.length; i += 1) {
+        const op = (input as any).operations[i]
+        if (!isPlainObject(op)) return refuse('InvalidArgument', ctx, { field: `operations/${i}` })
+        const oc = closed(op, ['projectId', 'path', 'documentId', 'baseRevision', 'graph', 'expectedGraphHash', 'candidateGraphHash'], ['projectId', 'path', 'documentId', 'baseRevision', 'graph', 'expectedGraphHash', 'candidateGraphHash'], { ...ctx, correlationId: corr.value })
+        if (!oc.ok) return refuse(oc.refusal.name, ctx, { field: `operations/${i}${oc.refusal.field ?? ''}`, detail: oc.refusal.detail })
+        const pid = validateId('project', op.projectId, ctx)
+        if (!pid.ok) return refuse(pid.refusal.name, ctx, { field: `operations/${i}/projectId` })
+        if (projectId !== undefined && projectId !== pid.value) return refuse('InvalidArgument', ctx, { field: 'projectId' })
+        projectId = pid.value
+        if (typeof op.path !== 'string' || op.path.length === 0) return refuse('InvalidArgument', ctx, { field: `operations/${i}/path` })
+        const pathCheck = validateProjectPath(op.path, ctx)
+        if (!pathCheck.ok) return refuse(pathCheck.refusal.name, ctx, { field: `operations/${i}/path` })
+        if (typeof op.documentId !== 'string' || op.documentId.length === 0 || seen.has(op.documentId)) return refuse('InvalidArgument', ctx, { field: `operations/${i}/documentId` })
+        seen.add(op.documentId)
+        if (typeof op.baseRevision !== 'number' || !Number.isInteger(op.baseRevision) || op.baseRevision < 0) return refuse('InvalidArgument', ctx, { field: `operations/${i}/baseRevision` })
+        for (const k of ['expectedGraphHash', 'candidateGraphHash'] as const) if (typeof op[k] !== 'string' || !HEX64.test(op[k])) return refuse('InvalidArgument', ctx, { field: `operations/${i}/${k}` })
+        const graph = validateGraphInput(op.graph, ctx)
+        if (!graph.ok) return graph
+        const hv = validateGraph({ graph: graph.value, correlationId: ctx.correlationId })
+        if (!hv.ok) return refuse(hv.refusal.name, ctx, { detail: hv.refusal.detail })
+        if (hv.value.graphHash !== op.candidateGraphHash) return refuse('ConflictError', ctx, { subject: op.documentId, field: `operations/${i}/candidateGraphHash` })
+        ops.push({ projectId: pid.value, path: pathCheck.value, documentId: op.documentId, baseRevision: op.baseRevision, graph: graph.value, expectedGraphHash: op.expectedGraphHash, candidateGraphHash: op.candidateGraphHash })
+      }
+      const res = await this.invoke<unknown>('approveStagedBatch', '/emerald-store/approve-staged-batch', { reviewId: rid.value, candidateKind: 'git-import-modify', operations: ops }, { correlationId: corr.value }, true)
+      if (!res.ok) return res
+      return validateBatchReceipt(res.value, ops.map((o) => ({ documentId: o.documentId, baseRevision: o.baseRevision, graphHash: o.candidateGraphHash })), false, ctx)
+    }
+    return this.validateAndSendBatch('approveStagedBatch', '/emerald-store/approve-staged-batch', (input as any).operations, false, { reviewId: rid.value, ...(kind === 'refactor-cascade' ? { candidateKind: kind } : {}) }, { correlationId: corr.value })
   }
 
   async approveStagedDeletion(input: import('../shared/emerald/git.js').ApproveStagedDeletionInput): Promise<Outcome<import('../shared/emerald/git.js').StagedDeletionReceipt>> {
-    const validated = validateApproveStagedDeletionInput(input, { correlationId: isPlainObject(input) && typeof (input as any).correlationId === 'string' ? (input as any).correlationId : 'unknown' })
+    const ctx: CorrelationContext = { correlationId: isPlainObject(input) && typeof (input as any).correlationId === 'string' ? (input as any).correlationId : 'unknown' }
+    if (!isPlainObject(input)) return refuse('InvalidArgument', ctx, { field: '/' })
+    const c = closed(input, ['reviewId', 'correlationId', 'projectId', 'documentId', 'path', 'manifestBaseRevision', 'expectedRevision', 'expectedGraphHash', 'expectedCandidateGraphHash'], ['reviewId', 'correlationId', 'projectId', 'documentId', 'path', 'manifestBaseRevision', 'expectedRevision', 'expectedGraphHash', 'expectedCandidateGraphHash'], ctx)
+    if (!c.ok) return c
+    const validated = validateApproveStagedDeletionInput(input, ctx)
     if (!validated.ok) return validated as Outcome<never>
-    return refuse('OperationUnsupported', { correlationId: validated.value.correlationId }, { subject: 'approveStagedDeletion', field: '/operation', detail: 'committed-source deletion approval route not implemented in this unit' })
+    const v = validated.value
+    const res = await this.invoke<unknown>('approveStagedDeletion', '/emerald-store/approve-staged-deletion', {
+      reviewId: v.reviewId, projectId: v.projectId, path: v.path, documentId: v.documentId,
+      manifestBaseRevision: v.manifestBaseRevision, expectedRevision: v.expectedRevision,
+      expectedGraphHash: v.expectedGraphHash, expectedCandidateGraphHash: v.expectedCandidateGraphHash
+    }, { correlationId: v.correlationId }, true)
+    if (!res.ok) return res
+    const receipt = validateStagedDeletionReceipt(res.value, ctx)
+    if (!receipt.ok) return receipt as Outcome<never>
+    if (receipt.value.documentId !== v.documentId || receipt.value.projectId !== v.projectId || receipt.value.path !== v.path || receipt.value.manifestRevision !== v.manifestBaseRevision + 1) {
+      return refuse('EngineError', ctx, { subject: v.documentId, field: '/receipt', detail: 'malformed deletion receipt binding' })
+    }
+    return receipt
   }
 
   async approvePendingFact(input: ApprovePendingFactInput): Promise<Outcome<FactView>> {

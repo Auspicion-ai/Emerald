@@ -5,6 +5,8 @@ import { canonicalJsonString, parseStructuredValue } from '../shared/emerald/can
 import { ok, refuse, type CorrelationContext, type Outcome, type RefusalName } from '../shared/emerald/result.js'
 import { isPlainObject, validateId, validateProjectPath } from '../shared/emerald/validate.js'
 import { decodeGnosisGraph, encodeGnosisGraph } from '../code-graph/gnosis-codec.js'
+import { resolveLanguageForProjectPath } from '../code-graph/worktree-sync.js'
+import { GIT_ABSENT_GRAPH_HASH } from '../shared/emerald/git.js'
 import { validateGraph } from '../code-graph/validate.js'
 import { projectFencedRead, validateFencedSectionEdit } from '../code-graph/fence.js'
 import { evaluateAgentFenceDerivedScope, evaluateAgentFenceFileScope, evaluateAgentFenceWholeProjectRead, inactiveAgentFenceContext, resolveAgentFenceContext, type AgentFenceContext, type AgentFencePolicySnapshot } from '../shared/emerald/agent-fence.js'
@@ -49,6 +51,7 @@ const ROUTES = [
   '/emerald-store/commit-batch',
   '/emerald-store/approve-new-source-document',
   '/emerald-store/approve-staged-batch',
+  '/emerald-store/approve-staged-deletion',
   '/emerald-store/approve-pending-fact',
   '/emerald-store/changes',
   '/emerald-store/query',
@@ -75,6 +78,7 @@ const ROUTE_OPERATION: Record<BridgeRoute, string> = {
   '/emerald-store/commit-batch': 'commitBatch',
   '/emerald-store/approve-new-source-document': 'approveNewSourceDocument',
   '/emerald-store/approve-staged-batch': 'approveStagedBatch',
+  '/emerald-store/approve-staged-deletion': 'approveStagedDeletion',
   '/emerald-store/approve-pending-fact': 'approvePendingFact',
   '/emerald-store/changes': 'subscribeChanges',
   '/emerald-store/query': 'query',
@@ -145,6 +149,10 @@ function validateReviewId(value: unknown, ctx: CorrelationContext): Outcome<stri
   return ok(value)
 }
 
+function reviewIdOrPath(v: unknown): string { return typeof v === 'string' && /^rev-[a-f0-9]{16,64}$/.test(v) ? v : 'review' }
+
+function isReservedTag(tag: string): boolean { return tag === 'emerald' || tag.startsWith('emerald:') }
+
 function validateTags(value: unknown, ctx: CorrelationContext, field = 'tags'): Outcome<string[]> {
   if (value === undefined) return ok([])
   if (!Array.isArray(value)) return refuse('InvalidArgument', ctx, { field })
@@ -152,8 +160,8 @@ function validateTags(value: unknown, ctx: CorrelationContext, field = 'tags'): 
   for (let i = 0; i < value.length; i += 1) {
     const tag = value[i]
     if (typeof tag !== 'string' || tag.length === 0 || tag.length > 128) return refuse('InvalidArgument', ctx, { field: `${field}/${i}` })
-    if (RESERVED_TAGS.some((p) => tag === p || tag.startsWith(p))) {
-      return refuse('InvalidArgument', ctx, { field, detail: 'descriptive tags may not use reserved prefixes' })
+    if (isReservedTag(tag)) {
+      return refuse('InvalidArgument', ctx, { field, detail: 'descriptive tags may not use reserved authority tags' })
     }
     out.push(tag)
   }
@@ -1449,13 +1457,15 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     if (!pid.ok) return refuse(pid.refusal.name, ctx, { field: 'projectId' })
     const pathCheck = validateProjectPath(body.path, ctx)
     if (!pathCheck.ok) return refuse(pathCheck.refusal.name, ctx, { field: 'path' })
-    const tags = validateTags(body.tags, ctx)
+    const tags = validateTags(body.tags, ctx, '/tags')
     if (!tags.ok) return tags
     const val = validateGraphEncode(body.graph, ctx)
     if (!val.ok) return val
-    if (typeof body.language !== 'string' || body.language.length === 0) return refuse('InvalidArgument', ctx, { field: 'language' })
+    if (typeof body.language !== 'string' || body.language.length === 0) return refuse('InvalidArgument', ctx, { field: '/language' })
+    if (!resolveLanguageForProjectPath(pathCheck.value)) return refuse('UnsupportedLanguage', ctx, { field: '/language', detail: 'path has no registered language' })
+    if (body.language !== 'typescript' && body.language !== 'javascript') return refuse('UnsupportedLanguage', ctx, { field: '/language', detail: 'unregistered language' })
     if (val.value.graph.file.path !== pathCheck.value) return refuse('InvalidArgument', ctx, { field: 'graph/path', detail: 'graph path must match approval path' })
-    if (val.value.graph.file.language !== body.language) return refuse('InvalidArgument', ctx, { field: 'language', detail: 'graph language must match approval language' })
+    if (val.value.graph.file.language !== body.language) return refuse('InvalidArgument', ctx, { field: '/language', detail: 'graph language must match approval language' })
     return await locks.with(pid.value, async () => {
       const wikiRes = await findWikiByName(`emerald:${pid.value}`, ctx)
       if (!wikiRes.ok) return wikiRes
@@ -1468,8 +1478,12 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
       const pathHash = hashHex(pathCheck.value)
       const projectTag = `emerald:project:${pid.value}`
       const pathTag = `emerald:path:${pathHash}`
-      const existingEntry = manifest.value.manifest.files.find((f) => f.path === pathCheck.value)
+      const pathMatches = manifest.value.manifest.files.filter((f) => f.path === pathCheck.value)
+      if (pathMatches.length > 1) return refuse('ConflictError', ctx, { subject: reviewIdOrPath(body.reviewId), field: 'path', detail: 'duplicate manifest path binding' })
+      const existingEntry = pathMatches[0]
       if (existingEntry) {
+        const docMatches = manifest.value.manifest.files.filter((f) => f.documentId === existingEntry.documentId)
+        if (docMatches.length !== 1 || docMatches[0]!.path !== existingEntry.path) return refuse('ConflictError', ctx, { subject: existingEntry.documentId, field: 'path', detail: 'ambiguous manifest documentId binding' })
         const docRes = await readSourceView(existingEntry.documentId, ctx)
         if (!docRes.ok) return refuse('ConflictError', ctx, { subject: existingEntry.documentId, field: 'path', detail: 'existing path unreadable' })
         if (!docRes.value.tags.includes(pathTag) || !docRes.value.tags.includes(projectTag)) {
@@ -1616,12 +1630,18 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
   }
 
   async function routeApproveStagedBatch(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
-    const c = closed(body, ['reviewId', 'operations'], ['reviewId', 'operations'], ctx)
+    const c = closed(body, ['reviewId', 'operations', 'candidateKind'], ['reviewId', 'operations'], ctx)
     if (!c.ok) return c
     const rid = validateReviewId(body.reviewId, ctx)
     if (!rid.ok) return rid
+    if (body.candidateKind !== undefined && body.candidateKind !== 'refactor-cascade' && body.candidateKind !== 'git-import-modify') {
+      return refuse('InvalidArgument', ctx, { field: 'candidateKind' })
+    }
     if (!Array.isArray(body.operations) || body.operations.length === 0) return refuse('InvalidArgument', ctx, { field: 'operations' })
     if (body.operations.length > limitValue('MAX_CASCADE_FILES')) return refuse('CascadeLimitExceeded', ctx, { field: 'operations', detail: 'operations exceeds MAX_CASCADE_FILES' })
+    if (body.candidateKind === 'git-import-modify') {
+      return await routeApproveGitModifyBatch(rid.value, body.operations as unknown[], ctx)
+    }
     const seen = new Set<string>()
     const parsedOps: { documentId: string; baseRevision: number; graph: SourceFileGraph; graphHash: string; title: string; tags: string[]; expectedGraphHash: string; label?: string }[] = []
     for (let i = 0; i < body.operations.length; i += 1) {
@@ -1642,7 +1662,6 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
       if (!val.ok) return val
       parsedOps.push({ documentId: raw.documentId, baseRevision: raw.baseRevision, graph: val.value.graph, graphHash: val.value.graphHash, title: raw.title, tags: tags.value, expectedGraphHash: raw.expectedGraphHash, ...(typeof raw.label === 'string' ? { label: raw.label } : {}) })
     }
-    // Resolve project scopes for locking and validate targets under lock.
     const projectKeys: string[] = []
     for (const op of parsedOps) {
       const docRes = await opts.engine.getDocument(op.documentId, ctx)
@@ -1668,6 +1687,167 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
         }
       }
       return executeBatch(parsedOps, false, ctx)
+    })
+  }
+
+  async function routeApproveGitModifyBatch(reviewId: string, rawOperations: readonly unknown[], ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
+    if (rawOperations.length === 0) return refuse('InvalidArgument', ctx, { field: 'operations' })
+    if (rawOperations.length > limitValue('MAX_CASCADE_FILES')) return refuse('CascadeLimitExceeded', ctx, { field: 'operations', detail: 'operations exceeds MAX_CASCADE_FILES' })
+    const seen = new Set<string>()
+    const parsed: { projectId: string; path: string; documentId: string; baseRevision: number; graph: SourceFileGraph; candidateGraphHash: string; expectedGraphHash: string; rawGraph: unknown }[] = []
+    let projectId: string | undefined
+    for (let i = 0; i < rawOperations.length; i += 1) {
+      const raw = rawOperations[i]
+      if (!isPlainObject(raw)) return refuse('InvalidArgument', ctx, { field: `operations/${i}` })
+      const oc = closed(raw, ['projectId', 'path', 'documentId', 'baseRevision', 'graph', 'expectedGraphHash', 'candidateGraphHash'], ['projectId', 'path', 'documentId', 'baseRevision', 'graph', 'expectedGraphHash', 'candidateGraphHash'], ctx, `operations/${i}`)
+      if (!oc.ok) return oc
+      const pid = validateId('project', raw.projectId, ctx)
+      if (!pid.ok) return refuse(pid.refusal.name, ctx, { field: `operations/${i}/projectId` })
+      if (projectId !== undefined && projectId !== pid.value) return refuse('InvalidArgument', ctx, { field: 'projectId', detail: 'mixed projectId values' })
+      projectId = pid.value
+      const pathCheck = validateProjectPath(raw.path, ctx)
+      if (!pathCheck.ok) return refuse(pathCheck.refusal.name, ctx, { field: `operations/${i}/path` })
+      if (typeof raw.documentId !== 'string' || raw.documentId.length === 0 || seen.has(raw.documentId)) return refuse('InvalidArgument', ctx, { field: `operations/${i}/documentId` })
+      seen.add(raw.documentId)
+      if (typeof raw.baseRevision !== 'number' || !Number.isInteger(raw.baseRevision) || raw.baseRevision < 0) return refuse('InvalidArgument', ctx, { field: `operations/${i}/baseRevision` })
+      for (const k of ['expectedGraphHash', 'candidateGraphHash'] as const) {
+        if (typeof raw[k] !== 'string' || !/^[0-9a-f]{64}$/.test(raw[k] as string)) return refuse('InvalidArgument', ctx, { field: `operations/${i}/${k}` })
+      }
+      const val = validateGraphEncode(raw.graph, ctx)
+      if (!val.ok) return val
+      if (val.value.graph.file.path !== pathCheck.value) return refuse('InvalidArgument', ctx, { field: `operations/${i}/graph/path`, detail: 'graph path must match operation path' })
+      if (val.value.graphHash !== raw.candidateGraphHash) return refuse('ConflictError', ctx, { subject: raw.documentId, field: `operations/${i}/candidateGraphHash`, detail: 'candidate graph hash mismatch' })
+      parsed.push({ projectId: pid.value, path: pathCheck.value, documentId: raw.documentId, baseRevision: raw.baseRevision, graph: val.value.graph, candidateGraphHash: raw.candidateGraphHash as string, expectedGraphHash: raw.expectedGraphHash as string, rawGraph: raw.graph })
+    }
+    if (projectId === undefined) return refuse('InvalidArgument', ctx, { field: 'projectId' })
+    return await locks.with(projectId, async () => {
+      const wikiRes = await findWikiByName(`emerald:${projectId}`, ctx)
+      if (!wikiRes.ok) return wikiRes
+      if (!wikiRes.value) return refuse('ProjectNotFound', ctx, { subject: projectId })
+      const manifest = await manifestForWiki(wikiRes.value.id, ctx)
+      if (!manifest.ok) return manifest
+      if (manifest.value.manifest.projectId !== projectId) return refuse('ConflictError', ctx, { subject: projectId, detail: 'manifest project mismatch' })
+      const ops: { documentId: string; baseRevision: number; graph: SourceFileGraph; graphHash: string; title: string; tags: string[]; expectedGraphHash: string }[] = []
+      for (let i = 0; i < parsed.length; i += 1) {
+        const op = parsed[i]!
+        const pathMatches = manifest.value.manifest.files.filter((f) => f.path === op.path)
+        const docMatches = manifest.value.manifest.files.filter((f) => f.documentId === op.documentId)
+        if (pathMatches.length !== 1 || docMatches.length !== 1 || pathMatches[0]!.documentId !== op.documentId || docMatches[0]!.path !== op.path) {
+          return refuse('ConflictError', ctx, { subject: op.documentId, field: `operations/${i}/documentId`, detail: 'manifest path/documentId binding missing or ambiguous' })
+        }
+        const current = await readSourceTarget(op.documentId, ctx)
+        if (!current.ok) return current
+        if (current.value.revision !== op.baseRevision) return refuse('ConflictError', ctx, { subject: op.documentId, field: `operations/${i}/baseRevision`, detail: 'candidate base revision mismatch' })
+        if (!current.value.graph) return refuse('ConflictError', ctx, { subject: op.documentId, field: `operations/${i}/expectedGraphHash`, detail: 'candidate base graph missing' })
+        const curVal = validateGraph({ graph: current.value.graph, correlationId: ctx.correlationId })
+        if (!curVal.ok || curVal.value.graphHash !== op.expectedGraphHash) return refuse('ConflictError', ctx, { subject: op.documentId, field: `operations/${i}/expectedGraphHash`, detail: 'candidate graph hash mismatch' })
+        const descriptiveTags = current.value.tags.filter((tag) => !isReservedTag(tag))
+        ops.push({ documentId: op.documentId, baseRevision: op.baseRevision, graph: op.graph, graphHash: op.candidateGraphHash, title: current.value.title, tags: descriptiveTags, expectedGraphHash: op.expectedGraphHash })
+      }
+      return executeBatch(ops, false, ctx)
+    })
+  }
+
+  async function routeApproveStagedDeletion(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
+    const c = closed(body, ['reviewId', 'projectId', 'path', 'documentId', 'manifestBaseRevision', 'expectedRevision', 'expectedGraphHash', 'expectedCandidateGraphHash'],
+      ['reviewId', 'projectId', 'path', 'documentId', 'manifestBaseRevision', 'expectedRevision', 'expectedGraphHash', 'expectedCandidateGraphHash'], ctx)
+    if (!c.ok) return c
+    const rid = validateReviewId(body.reviewId, ctx)
+    if (!rid.ok) return rid
+    const pid = validateId('project', body.projectId, ctx)
+    if (!pid.ok) return refuse(pid.refusal.name, ctx, { field: 'projectId' })
+    const pathCheck = validateProjectPath(body.path, ctx)
+    if (!pathCheck.ok) return refuse(pathCheck.refusal.name, ctx, { field: 'path' })
+    if (typeof body.documentId !== 'string' || body.documentId.length === 0 || body.documentId.length > 128) return refuse('InvalidArgument', ctx, { field: 'documentId' })
+    for (const k of ['manifestBaseRevision', 'expectedRevision'] as const) {
+      if (typeof body[k] !== 'number' || !Number.isInteger(body[k]) || (body[k] as number) < 0) return refuse('InvalidArgument', ctx, { field: k })
+    }
+    if (typeof body.expectedGraphHash !== 'string' || !/^[0-9a-f]{64}$/.test(body.expectedGraphHash)) return refuse('InvalidArgument', ctx, { field: 'expectedGraphHash' })
+    if (typeof body.expectedCandidateGraphHash !== 'string') return refuse('InvalidArgument', ctx, { field: '/expectedCandidateGraphHash' })
+    if (body.expectedCandidateGraphHash !== GIT_ABSENT_GRAPH_HASH) return refuse('InvalidArgument', ctx, { field: '/expectedCandidateGraphHash', detail: 'expectedCandidateGraphHash must equal canonical absent sentinel' })
+    const reviewId = rid.value
+    const projectId = pid.value
+    const path = pathCheck.value
+    const documentId = body.documentId
+    const manifestBaseRevision = body.manifestBaseRevision as number
+    const expectedRevision = body.expectedRevision as number
+    const expectedGraphHash = body.expectedGraphHash as string
+    return await locks.with(projectId, async () => {
+      const wikiRes = await findWikiByName(`emerald:${projectId}`, ctx)
+      if (!wikiRes.ok) return wikiRes
+      if (!wikiRes.value) return refuse('ProjectNotFound', ctx, { subject: projectId })
+      const wikiId = wikiRes.value.id
+      const manifest = await manifestForWiki(wikiId, ctx)
+      if (!manifest.ok) return manifest
+      if (manifest.value.manifest.projectId !== projectId) return refuse('ConflictError', ctx, { subject: reviewId, detail: 'manifest project mismatch' })
+      const mDoc = manifest.value.doc
+      if (mDoc.revision !== manifestBaseRevision) return refuse('ConflictError', ctx, { subject: reviewId, field: 'manifestBaseRevision', detail: 'stale manifest base revision' })
+      const pathMatches = manifest.value.manifest.files.filter((f) => f.path === path)
+      const docMatches = manifest.value.manifest.files.filter((f) => f.documentId === documentId)
+      if (pathMatches.length !== 1 || docMatches.length !== 1 || pathMatches[0]!.documentId !== documentId || docMatches[0]!.path !== path) {
+        return refuse('ConflictError', ctx, { subject: documentId, field: 'documentId', detail: 'manifest path/documentId binding missing or ambiguous' })
+      }
+      const docRes = await opts.engine.getDocument(documentId, ctx)
+      if (!docRes.ok) return docRes
+      if (!Array.isArray(docRes.value.tags) || !docRes.value.tags.includes(SOURCE_TAG)) return refuse('ConflictError', ctx, { subject: documentId, detail: 'document is not a committed source file' })
+      if (!docRes.value.tags.includes(`emerald:project:${projectId}`) || !docRes.value.tags.includes(`emerald:path:${hashHex(path)}`)) {
+        return refuse('ConflictError', ctx, { subject: documentId, detail: 'document tags do not bind project/path' })
+      }
+      if (docRes.value.revision !== expectedRevision) return refuse('ConflictError', ctx, { subject: documentId, field: 'expectedRevision', detail: 'document revision mismatch' })
+      const current = await readSourceView(documentId, ctx)
+      if (!current.ok) return current
+      const curVal = validateGraph({ graph: current.value.graph, correlationId: ctx.correlationId })
+      if (!curVal.ok) return curVal
+      if (curVal.value.graphHash !== expectedGraphHash) return refuse('ConflictError', ctx, { subject: documentId, field: 'expectedGraphHash', detail: 'document graph hash mismatch' })
+      if (typeof opts.engine.status !== 'function') return refuse('OperationUnsupported', ctx, { subject: projectId, field: 'status', detail: 'atomic batch delete capability unavailable' })
+      let probe: Outcome<{ readonly capabilities?: { readonly batchDeleteDocument?: boolean } }>
+      try { probe = await opts.engine.status(cleanCtx(ctx)) } catch { probe = refuse('EngineUnavailable', ctx, { detail: 'engine status unavailable' }) }
+      if (!probe.ok || probe.value?.capabilities?.batchDeleteDocument !== true) {
+        return refuse('OperationUnsupported', ctx, { subject: projectId, field: 'status', detail: 'atomic batch delete unsupported' })
+      }
+      const remainingFiles = manifest.value.manifest.files.filter((f) => !(f.path === path && f.documentId === documentId))
+      const nextManifestGraph = manifestGraphFor(manifest.value.graph, { projectId, name: manifest.value.manifest.name, files: remainingFiles })
+      const wire = encodeGnosisGraph({ graph: nextManifestGraph, documentId: mDoc.documentId, correlationId: ctx.correlationId })
+      if (!wire.ok) return refuse(wire.refusal.name, ctx, { subject: reviewId, detail: wire.refusal.detail })
+      const p = prov(ctx)
+      const updateArgs = { documentId: mDoc.documentId, base_revision: manifestBaseRevision, graph: toEngineGraph(wire.value), title: mDoc.title, tags: [...mDoc.tags], ...p }
+      const deleteArgs = { documentId }
+      const requestBytes = Buffer.byteLength(canonicalJsonString({ schemaVersion: 1, idFormat: 'opaque-string-v1', payload: { operations: [{ method: 'updateDocument', args: updateArgs }, { method: 'deleteDocument', args: deleteArgs }], atomic: true, dryRun: false } }), 'utf8')
+      if (requestBytes > limitValue('MAX_GRAPH_PAYLOAD_BYTES')) return refuse('OversizeInput', ctx, { field: 'operations', detail: 'deletion batch exceeds MAX_GRAPH_PAYLOAD_BYTES' })
+      let batchRes: Outcome<{ applied: boolean; results: readonly { documentId: string; revision: number; graphHash?: string; status?: string }[]; failedOp?: number; error?: string }>
+      try {
+        batchRes = await opts.engine.batch({ operations: [{ method: 'updateDocument', args: updateArgs }, { method: 'deleteDocument', args: deleteArgs }], atomic: true, dryRun: false, caller: ctx.principal, authorship: ctx.authorship }, ctx)
+      } catch {
+        batchRes = refuse('EngineUnavailable', ctx, { subject: reviewId, detail: 'deletion batch reply lost' })
+      }
+      if (batchRes.ok) {
+        const r = batchRes.value
+        if (r.failedOp !== undefined || r.applied !== true) return refuse('ConflictError', ctx, { subject: reviewId, detail: 'deletion batch not applied' })
+        if (!Array.isArray(r.results) || r.results.length !== 2 || r.results[0]?.documentId !== mDoc.documentId || r.results[0]?.revision !== manifestBaseRevision + 1 || r.results[1]?.documentId !== documentId) {
+          return refuse('EngineError', ctx, { subject: reviewId, detail: 'malformed deletion batch receipt' })
+        }
+        return ok({ documentId, projectId, path, manifestDocumentId: mDoc.documentId, manifestRevision: manifestBaseRevision + 1, status: 'deleted', deleted: true })
+      }
+      if (batchRes.refusal.name === 'ConflictError') return refuse('ConflictError', ctx, { subject: reviewId, detail: 'deletion batch conflict' })
+      if (batchRes.refusal.name === 'EngineUnavailable' || batchRes.refusal.name === 'EngineError') {
+        const rc = cleanCtx(ctx)
+        const checkManifest = await manifestForWiki(wikiId, rc)
+        const checkDoc = await opts.engine.getDocument(documentId, rc)
+        const docAbsent = !checkDoc.ok && checkDoc.refusal.name === 'DocumentNotFound'
+        const docPresent = checkDoc.ok && checkDoc.value.revision === expectedRevision
+        if (checkManifest.ok) {
+          const mNow = checkManifest.value
+          const entryStill = mNow.manifest.files.some((f) => f.path === path && f.documentId === documentId)
+          if (mNow.doc.revision === manifestBaseRevision + 1 && !entryStill && docAbsent) {
+            return ok({ documentId, projectId, path, manifestDocumentId: mDoc.documentId, manifestRevision: manifestBaseRevision + 1, status: 'reconciled', deleted: true })
+          }
+          if (mNow.doc.revision === manifestBaseRevision && entryStill && docPresent) {
+            return refuse('EngineError', ctx, { subject: reviewId, detail: 'deletion approval unconfirmed' })
+          }
+        }
+        return refuse('EngineError', ctx, { subject: reviewId, detail: 'deletion approval outcome ambiguous' })
+      }
+      return batchRes
     })
   }
 
@@ -2095,6 +2275,7 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
       case '/emerald-store/commit-batch': return routeCommitBatch(body, ctx)
       case '/emerald-store/approve-new-source-document': return routeApproveNewSourceDocument(body, ctx)
       case '/emerald-store/approve-staged-batch': return routeApproveStagedBatch(body, ctx)
+      case '/emerald-store/approve-staged-deletion': return routeApproveStagedDeletion(body, ctx)
       case '/emerald-store/approve-pending-fact': return createFactInternal(body, ctx, true)
       case '/emerald-store/create-fact': return createFactInternal(body, ctx, false)
       case '/emerald-store/facts': return routeReadFacts(body, ctx)

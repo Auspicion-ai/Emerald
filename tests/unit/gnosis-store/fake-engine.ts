@@ -28,6 +28,10 @@ export class FakeGnosisEngine implements GnosisEngine {
   private wikiSeq = 1
   private docSeq = 1
   batchConflict = false
+  batchDeleteDocument = true
+  batchDeleteUnsupported = false
+  loseNextDeleteBatchReplyAfterApply = false
+  failDeleteBatchBeforeApply = false
   postCommitWarning = false
   loseNextUpdateReply = false
   loseNextFactReply = false
@@ -115,15 +119,16 @@ export class FakeGnosisEngine implements GnosisEngine {
       this.batchConflict = false
       return refuse('ConflictError', { correlationId: 'fake' }, { detail: 'batch conflict' })
     }
-    const planned: { doc: StoredDoc; args: Record<string, unknown> }[] = []
+    const planned: { doc: StoredDoc; args: Record<string, unknown>; delete?: boolean }[] = []
     for (let i = 0; i < input.operations.length; i += 1) {
       const op = input.operations[i]!
       const args = op.args
       const documentId = args.documentId as string
       const doc = this.docs.get(documentId)
       if (!doc) return refuse('DocumentNotFound', { correlationId: 'fake' }, { subject: documentId })
-      if (doc.revision !== args.base_revision) return refuse('ConflictError', { correlationId: 'fake' }, { subject: documentId })
-      planned.push({ doc, args })
+      const isDelete = op.method === 'deleteDocument'
+      if (!isDelete && doc.revision !== args.base_revision) return refuse('ConflictError', { correlationId: 'fake' }, { subject: documentId })
+      planned.push({ doc, args, ...(isDelete ? { delete: true } : {}) })
     }
     if (this.batchDelayMs > 0) await new Promise((r) => setTimeout(r, this.batchDelayMs))
     if (ctx?.signal?.aborted && !this.applyDespiteAbort) return refuse('EngineUnavailable', { correlationId: 'fake' }, { detail: 'aborted' })
@@ -134,18 +139,31 @@ export class FakeGnosisEngine implements GnosisEngine {
     for (let i = 0; i < planned.length; i += 1) {
       const p = planned[i]!
       this.provenance.push({ op: 'batch-op', documentId: p.doc.documentId, ...(typeof p.args.caller === 'string' ? { caller: p.args.caller } : {}), ...(typeof p.args.authorship === 'string' ? { authorship: p.args.authorship } : {}) })
-      p.doc.revision += 1
-      p.doc.graph = p.args.graph as EngineGraph
-      if (typeof p.args.title === 'string') p.doc.title = p.args.title
-      if (Array.isArray(p.args.tags)) p.doc.tags = [...(p.args.tags as string[])]
-      results.push({ documentId: p.doc.documentId, revision: p.doc.revision, token: String(i + 1) })
+      if (p.delete) {
+        this.docs.delete(p.doc.documentId)
+        results.push({ documentId: p.doc.documentId, revision: 0, status: 'deleted' })
+      } else {
+        p.doc.revision += 1
+        p.doc.graph = p.args.graph as EngineGraph
+        if (typeof p.args.title === 'string') p.doc.title = p.args.title
+        if (Array.isArray(p.args.tags)) p.doc.tags = [...(p.args.tags as string[])]
+        results.push({ documentId: p.doc.documentId, revision: p.doc.revision, token: String(i + 1) })
+      }
     }
     if (ctx?.signal?.aborted) return refuse('EngineUnavailable', { correlationId: 'fake' }, { detail: 'aborted after commit' })
+    if (this.loseNextDeleteBatchReplyAfterApply && planned.some((p) => p.delete)) {
+      this.loseNextDeleteBatchReplyAfterApply = false
+      return refuse('EngineUnavailable', { correlationId: 'fake' }, { detail: 'lost delete batch reply' })
+    }
     if (this.loseNextBatchReplyAfterApply) {
       this.loseNextBatchReplyAfterApply = false
       return refuse('EngineUnavailable', { correlationId: 'fake' }, { detail: 'lost batch reply' })
     }
     return ok({ applied: true, results, cursor: String(planned.length), ...(this.postCommitWarning ? { warnings: ['post-commit-side-effect'] } : {}) })
+  }
+  async status(): Promise<Outcome<{ readonly capabilities?: { readonly batchDeleteDocument?: boolean } }>> {
+    if (this.batchDeleteUnsupported) return refuse('EngineUnavailable', { correlationId: 'fake' }, { detail: 'status unavailable' })
+    return ok({ capabilities: { batchDeleteDocument: this.batchDeleteDocument } })
   }
   async changes(input: { cursor?: string; limit: number }): Promise<Outcome<EngineChangeBatch>> {
     return ok({ cursor: this.changesFixture.cursor, events: this.changesFixture.events.slice(0, input.limit) })
