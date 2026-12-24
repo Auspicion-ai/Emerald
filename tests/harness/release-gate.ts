@@ -81,11 +81,15 @@ export function collectReleaseGate(input: unknown, context: HarnessContext): Out
       if (layerStatus.has(layer)) return fail(operation, 'InvalidArgument', ctx, { field: `/layers/${i}/layer`, detail: 'duplicate layer evidence' })
       const status = ev.status as HarnessStatus
       layerStatus.set(layer, status)
+      let layerParks: ParkRecord[] = []
       if (ev.parks !== undefined) {
         const parsedParks = validateParks(operation, ev.parks, ctx, `/layers/${i}/parks`)
         if (!parsedParks.ok) return parsedParks as Outcome<never>
-        for (const p of parsedParks.value) parks.push({ layer, surface: p.surface, reason: p.reason })
+        layerParks = parsedParks.value
+        for (const p of layerParks) parks.push({ layer, surface: p.surface, reason: p.reason })
       }
+      if (status === 'pass' && layerParks.length > 0) return fail(operation, 'InvalidArgument', ctx, { field: `/layers/${i}/parks`, detail: 'pass evidence must not carry parks' })
+      if (status === 'park' && layerParks.length === 0) return fail(operation, 'MissingField', ctx, { field: `/layers/${i}/parks`, detail: 'park status requires a park record' })
       if (status !== 'pass') failures.push(`layer:${layer}=${status}`)
     }
     const oracleClosed = closedObject(operation, closed.value.oracle, ['status', 'exportEqual', 'graphEqual', 'sha256'], ['status', 'exportEqual', 'graphEqual', 'sha256'], ctx, '/oracle')

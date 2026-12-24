@@ -4,6 +4,5 @@
   "lineCount": 1,
   "revision": 1,
   "documentId": "doc-fixture-test",
-  "schema": "emerald-code-graph/1",
-  "engineResponse": true
+  "schema": "emerald-code-graph/1"
 }

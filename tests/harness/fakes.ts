@@ -2,11 +2,14 @@ import { createHash } from 'node:crypto'
 import {
   AI_TIER_ORDER_CANONICAL,
   GATED_TOOLS,
+  REVIEW_POLICY,
   TOOL_BY_NAME,
   TOOL_CATALOG,
+  isRefusalName,
   limitValue
 } from '../../src/shared/emerald/canonical.js'
 import { canonicalJsonString } from '../../src/shared/emerald/canonical-json.js'
+import { isPlainObject } from '../../src/shared/emerald/validate.js'
 import { emitRefusal, type LogRecord } from '../../src/shared/emerald/log.js'
 import {
   mapAuthorship,
@@ -316,10 +319,11 @@ export function makeFakeCodeStore(seedInput: unknown, context: HarnessContext): 
       return [...records]
     },
     injectFailure(op: string, statusOrRefusal: string | number, once = true) {
+      if (typeof op !== 'string' || op.length === 0 || op.length > 64) return
       const mapped = typeof statusOrRefusal === 'number'
         ? STATUS_TO_REFUSAL[String(statusOrRefusal)]
         : STATUS_TO_REFUSAL[statusOrRefusal] ?? statusOrRefusal
-      if (!mapped) return
+      if (typeof mapped !== 'string' || !isRefusalName(mapped)) return
       failures.push({ operation: op, refusal: mapped, once })
     },
     callCounts() { return { ...counts } },
@@ -708,10 +712,8 @@ export function makeFakeProviders(seedInput: unknown, context: HarnessContext): 
         if (input.texts.some((t) => t.length > limitValue('MAX_EMBEDDING_INPUT_CHARS'))) return refuse('OversizeInput', ctx, { field: 'texts' })
         const mode = embSeed.mode ?? 'ok'
         if (mode === 'unavailable') return refuse('ProviderUnavailable', ctx, { subject: 'embedding' })
-        if (mode === 'bad-dimension') return ok({ vectors: input.texts.map(() => vector(dimension + 1)), dimension, providerId: 'fake-embedding' })
-        if (mode === 'nan') return ok({ vectors: input.texts.map(() => vector(dimension).map((v, i) => i === 0 ? NaN : v)), dimension, providerId: 'fake-embedding' })
-        if (mode === 'zero-norm') return ok({ vectors: input.texts.map(() => vector(dimension).map(() => 0)), dimension, providerId: 'fake-embedding' })
-        if (mode === 'malformed') return refuse('ProviderError', ctx, { subject: 'embedding' })
+        if (mode === 'bad-dimension' || mode === 'nan' || mode === 'zero-norm' || mode === 'malformed') return refuse('ProviderError', ctx, { subject: 'embedding' })
+        if (mode !== 'ok') return refuse('InvalidArgument', ctx, { field: 'seed.embedding.mode' })
         return ok({ vectors: input.texts.map(() => vector(dimension)), dimension, providerId: typeof embSeed.providerId === 'string' ? embSeed.providerId : 'fake-embedding' })
       }
     },
@@ -719,19 +721,31 @@ export function makeFakeProviders(seedInput: unknown, context: HarnessContext): 
       async proposeAttributions(input) {
         count('attribution.proposeAttributions')
         if (!input || typeof input.evidenceText !== 'string' || !Array.isArray(input.candidates)) return refuse('InvalidArgument', ctx, { field: 'input' })
+        for (const c of input.candidates) {
+          if (!c || typeof c !== 'object' || Array.isArray(c)) return refuse('AttributionInvalid', ctx, { field: 'candidates' })
+          for (const key of Object.keys(c)) {
+            if (key === 'authority' || key === 'roles' || key === 'tool') return refuse('UnknownField', ctx, { field: `candidates/${key}` })
+            if (key !== 'citation' && key !== 'text') return refuse('AttributionInvalid', ctx, { field: `candidates/${key}` })
+          }
+          if (!c.citation || typeof c.citation.documentId !== 'string' || typeof c.citation.nodeId !== 'string') return refuse('AttributionInvalid', ctx, { field: 'candidates/citation' })
+        }
         const mode = attrSeed.mode ?? 'ok'
         if (mode === 'unavailable') return refuse('ProviderUnavailable', ctx, { subject: 'attribution' })
         if (mode === 'missing-citation') return refuse('AttributionInvalid', ctx, { field: 'candidates' })
         if (mode === 'out-of-range') return refuse('AttributionInvalid', ctx, { field: 'score' })
         if (mode === 'authority-field') return refuse('AttributionInvalid', ctx, { field: 'authority' })
         if (mode === 'malformed') return refuse('ProviderError', ctx, { subject: 'attribution' })
+        if (mode !== 'ok') return refuse('InvalidArgument', ctx, { field: 'seed.attribution.mode' })
+        const score = typeof attrSeed.score === 'number' ? attrSeed.score : 0.7
+        if (!Number.isFinite(score) || score < 0 || score > 1) return refuse('ProviderError', ctx, { subject: 'attribution', field: 'score' })
+        const rationale = typeof attrSeed.rationale === 'string' && attrSeed.rationale.trim().length > 0 ? attrSeed.rationale : 'deterministic fake provider'
         const candidate = input.candidates[0]
         const citation = candidate?.citation ?? { documentId: 'doc-1', nodeId: 'l:1' }
         const evidence = input.evidence ?? citation
         return ok([{
           citation: { ...citation },
-          score: typeof attrSeed.score === 'number' ? attrSeed.score : 0.7,
-          rationale: typeof attrSeed.rationale === 'string' ? attrSeed.rationale : 'deterministic fake provider',
+          score,
+          rationale,
           citations: [{ ...citation }, { ...evidence }]
         }])
       },
@@ -751,10 +765,18 @@ export function makeFakeProviders(seedInput: unknown, context: HarnessContext): 
     testRunner: {
       async runTests(input) {
         count('testRunner.runTests')
-        if (!input || typeof input !== 'object') return refuse('InvalidArgument', ctx, { field: 'input' })
+        if (!input || typeof input !== 'object' || Array.isArray(input)) return refuse('InvalidArgument', ctx, { field: 'input' })
+        const raw = input as Record<string, unknown>
+        if (raw.rewriteSource === true) return refuse('UnsupportedEdit', ctx, { field: 'rewriteSource', detail: 'source rewrite forbidden' })
+        if (raw.transformSource === true) return refuse('OperationUnsupported', ctx, { field: 'transformSource', detail: 'source transform forbidden' })
+        for (const key of Object.keys(raw)) {
+          if (!['projectId', 'profileId', 'snapshotRef', 'correlationId'].includes(key)) return refuse('UnknownField', ctx, { field: key })
+        }
+        if (typeof raw.projectId !== 'string' || typeof raw.profileId !== 'string' || typeof raw.snapshotRef !== 'string') return refuse('InvalidArgument', ctx, { field: 'input' })
         const mode = runnerSeed.mode ?? 'ok'
         if (mode === 'unavailable') return refuse('ProviderUnavailable', ctx, { subject: 'test-runner' })
         if (mode === 'timeout' || mode === 'crash' || mode === 'malformed') return refuse('ProviderError', ctx, { subject: 'test-runner' })
+        if (mode !== 'ok' && mode !== 'tamper') return refuse('InvalidArgument', ctx, { field: 'seed.testRunner.mode' })
         return ok({
           runToken: typeof runnerSeed.runToken === 'string' ? runnerSeed.runToken : 'run-token-harness',
           exitCode: 0,
@@ -792,16 +814,23 @@ const RESERVED_ARG_KEYS = new Set([
   'capability', 'secret', 'aiTier', 'minAiTier', 'tier', 'correlationId', 'requestId', 'action', 'transport', 'kind'
 ])
 
-function principalFromSeed(raw: any): Outcome<Principal> {
+function principalFromSeed(raw: any, defaultTier: AiTier = 'full'): Outcome<Principal> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return refuse('InvalidArgument', { correlationId: 'fake-catalog' }, { field: 'principal' })
+  const kind = raw.kind ?? 'human'
+  const transport = raw.transport ?? 'window'
+  const roles = Array.isArray(raw.roles) ? raw.roles : ['user']
+  const defaultGroups = ['read', 'dispatch', 'graph', 'code', 'module', 'data', 'emerald-edit', 'emerald-refactor', 'emerald-intelligence', 'emerald-tests']
+  if (kind === 'human' && transport === 'window' && Array.isArray(roles) && roles.includes('admin')) defaultGroups.push('emerald-review')
+  const tier = raw.aiTier !== undefined ? raw.aiTier : defaultTier
+  if (typeof tier !== 'string' || !(AI_TIER_ORDER_CANONICAL as readonly string[]).includes(tier)) return refuse('ValueOutOfRange', { correlationId: 'fake-catalog' }, { field: 'principal.aiTier' })
   const base: any = {
     actorId: typeof raw.actorId === 'string' ? raw.actorId : 'principal-user',
-    transport: raw.transport ?? 'window',
-    roles: Array.isArray(raw.roles) ? raw.roles : ['user'],
-    kind: raw.kind ?? 'human',
+    transport,
+    roles,
+    kind,
     authorship: raw.authorship,
-    grantedGroups: Array.isArray(raw.grantedGroups) ? raw.grantedGroups : ['read', 'dispatch', 'graph', 'code', 'module', 'data', 'emerald-edit', 'emerald-refactor', 'emerald-intelligence', 'emerald-tests', 'emerald-review'],
-    aiTier: raw.aiTier ?? 'full',
+    grantedGroups: Array.isArray(raw.grantedGroups) ? raw.grantedGroups : defaultGroups,
+    aiTier: tier,
     reviewRequired: raw.reviewRequired === true,
     ...(typeof raw.sessionId === 'string' ? { sessionId: raw.sessionId } : {})
   }
@@ -818,7 +847,7 @@ export function makeFakeToolCatalog(seedInput: unknown, context: HarnessContext)
   const ctxCheck = validateHarnessContext(operation, context)
   if (!ctxCheck.ok) return ctxCheck
   const ctx = ctxCheck.value
-  const closed = closedObject(operation, seedInput ?? {}, ['operatorTier', 'principals', 'reviewGatedOverrides', 'missingReviewGated'], [], ctx)
+  const closed = closedObject(operation, seedInput ?? {}, ['operatorTier', 'principals', 'reviewGatedOverrides', 'missingReviewGated', 'actingAgents'], [], ctx)
   if (!closed.ok) return closed
   const seed = closed.value as any
   const tier = typeof seed.operatorTier === 'string' && (AI_TIER_ORDER_CANONICAL as readonly string[]).includes(seed.operatorTier) ? seed.operatorTier as AiTier : 'full'
@@ -830,7 +859,7 @@ export function makeFakeToolCatalog(seedInput: unknown, context: HarnessContext)
   if (seed.principals !== undefined) {
     if (!seed.principals || typeof seed.principals !== 'object' || Array.isArray(seed.principals)) return fail(operation, 'InvalidArgument', ctx, { field: '/principals', detail: 'principals map required' })
     for (const [label, raw] of Object.entries(seed.principals as Record<string, unknown>)) {
-      const p = principalFromSeed(raw)
+      const p = principalFromSeed(raw, tier)
       if (!p.ok) return fail(operation, 'InvalidArgument', ctx, { field: `/principals/${label}`, detail: 'invalid principal seed' })
       const handle = { opaque: Symbol(label) } as unknown as InvocationHandle
       handles.set(label, handle)
@@ -850,7 +879,7 @@ export function makeFakeToolCatalog(seedInput: unknown, context: HarnessContext)
       if (!h) {
         h = { opaque: Symbol(label) } as unknown as InvocationHandle
         handles.set(label, h)
-        const p = principalFromSeed({ actorId: `principal-${label}`, roles: [], kind: 'agent', transport: 'http' })
+        const p = principalFromSeed({ actorId: `principal-${label}`, roles: [], kind: 'agent', transport: 'http' }, tier)
         if (p.ok) principals.set(h, p.value)
       }
       return h
@@ -868,19 +897,20 @@ export function makeFakeToolCatalog(seedInput: unknown, context: HarnessContext)
         }
         if (missing.has(tool)) return refuse('SchemaMismatch', ctx, { subject: tool, field: 'reviewGated', detail: 'missing reviewGated metadata' })
         void reviewGated
+        const isReview = (REVIEW_POLICY.reviewActions.tools as readonly string[]).includes(tool)
         entries.push({
           tool,
           internalName: typeof raw.internalName === 'string' ? raw.internalName : `module:harness.${tool}`,
           module: (input as any).module ?? 'emerald-editor',
-          group: row.group as any,
+          group: (isReview ? REVIEW_POLICY.reviewActions.group : row.group) as any,
           mutates: row.mutates,
           uiAction: row.uiAction,
-          minAiTier: row.minAiTier as any,
-          reviewGated: row.reviewGated,
-          mcpExposed: true,
-          allowedTransports: ['stdio', 'http', 'window'],
-          allowedRoles: ['guest', 'user', 'admin'],
-          selfApprovalDenied: false,
+          minAiTier: (isReview ? null : row.minAiTier) as any,
+          reviewGated: isReview ? false : row.reviewGated,
+          mcpExposed: !isReview,
+          allowedTransports: isReview ? [...(REVIEW_POLICY.reviewActions.allowedTransports as readonly string[])] : ['stdio', 'http', 'window'],
+          allowedRoles: isReview ? [...(REVIEW_POLICY.reviewActions.allowedRoles as readonly string[])] : ['guest', 'user', 'admin'],
+          selfApprovalDenied: isReview,
           argSchema: {},
           handler: async () => ok({})
         } as CatalogEntry)
@@ -893,7 +923,7 @@ export function makeFakeToolCatalog(seedInput: unknown, context: HarnessContext)
       const deny = (name: Parameters<typeof refuse>[0], spec: { subject?: string; field?: string; detail?: string } = {}): Outcome<never> => {
         const out = refuse(name, ctx, { subject: spec.subject ?? toolName, field: spec.field, detail: spec.detail })
         const principal = principals.get((input as any)?.invocation as unknown)
-        decisions.push({ principal: principal?.actorId ?? 'unknown', tool: toolName, aiTier: principal?.aiTier ?? tier, reviewGated: TOOL_BY_NAME.get(toolName)?.reviewGated === true, decision: name })
+        decisions.push({ principal: principal?.actorId ?? 'unknown', tool: toolName, aiTier: principal?.aiTier ?? tier, reviewGated: (REVIEW_POLICY.reviewActions.tools as readonly string[]).includes(toolName) ? false : TOOL_BY_NAME.get(toolName)?.reviewGated === true, decision: name })
         return out as Outcome<never>
       }
       if (!input || typeof input !== 'object' || Array.isArray(input)) return deny('InvalidArgument', { field: '/', detail: 'expected invocation object' })
@@ -908,11 +938,27 @@ export function makeFakeToolCatalog(seedInput: unknown, context: HarnessContext)
       }
       if (!principal) return deny('NotAuthorized', { field: 'invocation', detail: 'unknown invocation handle' })
       if (input.origin !== 'llm' && input.origin !== 'mcp' && input.origin !== 'human') return deny('ValueOutOfRange', { field: 'origin' })
-      if (!Array.isArray(principal.grantedGroups) || !principal.grantedGroups.includes(row.group as never)) return deny('ToolGroupDisabled', { subject: input.tool, field: 'group' })
+      const isReviewTool = (REVIEW_POLICY.reviewActions.tools as readonly string[]).includes(input.tool)
+      if (isReviewTool) {
+        if (principal.kind !== 'human' || principal.transport !== 'window' || !Array.isArray(principal.roles) || !principal.roles.includes('admin') || input.origin !== 'human') {
+          return deny('NotAuthorized', { subject: input.tool, field: 'roles', detail: 'review action requires human window admin session' })
+        }
+        if (typeof principal.sessionId !== 'string' || principal.sessionId.length === 0) return deny('SessionRequired', { subject: input.tool, field: 'sessionId', detail: 'live window session required' })
+        const actingAgents = isPlainObject(seed.actingAgents) ? seed.actingAgents as Record<string, unknown> : {}
+        const inputArgs: unknown = (input as any).args
+        const reviewId = isPlainObject(inputArgs) && typeof inputArgs.reviewId === 'string' ? inputArgs.reviewId : undefined
+        if (reviewId !== undefined && typeof actingAgents[reviewId] === 'string' && actingAgents[reviewId] === principal.actorId) {
+          return deny('NotAuthorized', { subject: input.tool, field: 'actingAgent', detail: 'self-approval denied' })
+        }
+      }
+      const effectiveGroup = isReviewTool ? REVIEW_POLICY.reviewActions.group : row.group
+      if (!Array.isArray(principal.grantedGroups) || !principal.grantedGroups.includes(effectiveGroup as never)) return deny('ToolGroupDisabled', { subject: input.tool, field: 'group' })
       if (principal.roles.includes('guest') && row.mutates) return deny('NotAuthorized', { subject: input.tool, field: 'roles', detail: 'guest role cannot invoke mutating tool' })
-      if (row.minAiTier !== null) {
-        const need = AI_TIER_ORDER_CANONICAL.indexOf(row.minAiTier)
-        const have = AI_TIER_ORDER_CANONICAL.indexOf(principal.aiTier ?? tier)
+      const minTier = isReviewTool ? null : row.minAiTier
+      if (minTier !== null) {
+        if (typeof principal.aiTier !== 'string' || !(AI_TIER_ORDER_CANONICAL as readonly string[]).includes(principal.aiTier)) return deny('SchemaMismatch', { subject: input.tool, field: 'aiTier', detail: 'invalid operator tier metadata' })
+        const need = AI_TIER_ORDER_CANONICAL.indexOf(minTier)
+        const have = AI_TIER_ORDER_CANONICAL.indexOf(principal.aiTier)
         if (have < need) return deny('AiTierDenied', { subject: input.tool, field: 'minAiTier' })
       }
       const args = (input as any).args
@@ -942,15 +988,15 @@ export function makeFakeToolCatalog(seedInput: unknown, context: HarnessContext)
         origin: input.origin as never,
         review: {
           policyEnabled: principal.reviewRequired === true,
-          reviewGated: row.reviewGated,
-          stageRequired,
+          reviewGated: isReviewTool ? false : row.reviewGated,
+          stageRequired: isReviewTool ? false : stageRequired,
           actingAgent: { principalId: principal.actorId, transport: principal.transport, tool: input.tool, correlationId: input.correlationId ?? ctx.correlationId }
         },
         correlationId: input.correlationId ?? ctx.correlationId,
         ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
         normalizedArgs: args
       }
-      decisions.push({ principal: principal.actorId, tool: input.tool, aiTier: principal.aiTier ?? tier, reviewGated: row.reviewGated, decision: 'allow' })
+      decisions.push({ principal: principal.actorId, tool: input.tool, aiTier: principal.aiTier ?? tier, reviewGated: isReviewTool ? false : row.reviewGated, decision: 'allow' })
       return ok(gate)
     },
     async invoke(input: ToolInvocation) {

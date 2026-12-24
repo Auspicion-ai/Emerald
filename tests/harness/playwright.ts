@@ -15,6 +15,7 @@ import {
   type HarnessContext
 } from './common.js'
 import { assertRedaction, type AssertionCheck } from './assertions.js'
+import { loadFixtureCorpus } from './fixtures.js'
 import { recordParity, type ParityRecord } from './parity.js'
 import type { HarnessStatus, ParkRecord } from './battery.js'
 
@@ -74,14 +75,22 @@ async function freshPathCheck(rawPath: unknown, field: string, ctx: CorrelationC
   try {
     const st = await fs.stat(resolved)
     if (!st.isDirectory()) return fail('preflight-playwright', 'InvalidArgument', ctx, { field, detail: 'expected directory' })
+  } catch (err: any) {
+    if (err && err.code === 'ENOENT') return ok({ fresh: false })
+    return fail('preflight-playwright', 'InvalidState', ctx, { field, detail: 'profile/store path could not be inspected' })
+  }
+  try {
     const real = await fs.realpath(resolved)
-    if (!bases.some((b) => real === b || real.startsWith(b + path.sep))) return fail('preflight-playwright', 'PathOutsideProject', ctx, { field, detail: 'symlink escapes allowed test roots' })
+    const realBases: string[] = []
+    for (const base of bases) {
+      try { realBases.push(await fs.realpath(base)) } catch { realBases.push(base) }
+    }
+    if (!realBases.some((base) => real === base || real.startsWith(base + path.sep))) return fail('preflight-playwright', 'PathOutsideProject', ctx, { field, detail: 'symlink escapes allowed test roots' })
     const entries = await fs.readdir(resolved)
     if (entries.length > 0) return fail('preflight-playwright', 'InvalidState', ctx, { field, detail: 'profile/store root must be fresh and empty' })
     return ok({ fresh: true })
-  } catch (err: any) {
-    if (err && typeof err.code === 'string') return ok({ fresh: true })
-    return ok({ fresh: true })
+  } catch {
+    return fail('preflight-playwright', 'InvalidState', ctx, { field, detail: 'profile/store path could not be read' })
   }
 }
 
@@ -93,7 +102,6 @@ async function installedElectronAvailable(input: Record<string, unknown>, ctx: C
     }
     try { await fs.access(input.electronPath); return ok(true) } catch { return ok(false) }
   }
-  if (input.electronAvailable === true) return ok(true)
   try {
     await fs.access(path.resolve(process.cwd(), 'node_modules/provident-electron/dist/main/main.mjs'))
     return ok(true)
@@ -126,18 +134,17 @@ async function playwrightPreflight(input: Record<string, unknown>, ctx: Correlat
     display = ':99'
     displayMode = 'xvfb'
   }
-  let profileFresh = true
-  if (input.profilePath !== undefined) {
-    const p = await freshPathCheck(input.profilePath, '/profilePath', ctx)
-    if (!p.ok) return p as Outcome<never>
-    profileFresh = p.value.fresh
-  }
-  let engineStoreFresh = true
-  if (input.engineStorePath !== undefined) {
-    const e = await freshPathCheck(input.engineStorePath, '/engineStorePath', ctx)
-    if (!e.ok) return e as Outcome<never>
-    engineStoreFresh = e.value.fresh
-  }
+  if (input.profilePath === undefined) return fail(operation, 'MissingField', ctx, { field: '/profilePath', detail: 'fresh temp profile root required' })
+  const p = await freshPathCheck(input.profilePath, '/profilePath', ctx)
+  if (!p.ok) return p as Outcome<never>
+  if (!p.value.fresh) return fail(operation, 'InvalidState', ctx, { field: '/profilePath', detail: 'profile root must exist and be fresh/empty' })
+  const profileFresh = true
+  if (input.engineStorePath === undefined) return fail(operation, 'MissingField', ctx, { field: '/engineStorePath', detail: 'fresh temp engine store root required' })
+  const e = await freshPathCheck(input.engineStorePath, '/engineStorePath', ctx)
+  if (!e.ok) return e as Outcome<never>
+  if (!e.value.fresh) return fail(operation, 'InvalidState', ctx, { field: '/engineStorePath', detail: 'engine store root must exist and be fresh/empty' })
+  const engineStoreFresh = true
+  if (input.bridgeEndpoint !== undefined && typeof input.bridgeEndpoint !== 'string') return fail(operation, 'InvalidArgument', ctx, { field: '/bridgeEndpoint', detail: 'bridge endpoint must be a string' })
   const endpoint = typeof input.bridgeEndpoint === 'string' ? input.bridgeEndpoint : CONTRACTS.foundation.gnosisEndpoint
   const loopbackOnly = loopback(endpoint)
   const electronAvailable = await installedElectronAvailable(input, ctx)
@@ -319,6 +326,13 @@ export async function runPlaywrightSession(input: unknown, env: unknown, context
     const checksResult = parseChecks(launched?.checks, ctx)
     if (!checksResult.ok) return checksResult as Outcome<never>
     const checks: AssertionCheck[] = [...checksResult.value]
+    if (checks.length === 0) checks.push({ check: 'playwright.pws.checks', passed: false, field: 'checks', expected: 'PWS-specific session checks', actual: 'missing' })
+    if (sessionId === 'PWS-07' && !checks.some((c) => /windowAdmin|review-action/i.test(c.check))) {
+      checks.push({ check: 'playwright.pws07.reviewAction', passed: false, field: 'checks', expected: 'PWS-07 review action/authority check', actual: 'missing' })
+    }
+    if (sessionId === 'PWS-08' && !checks.some((c) => /filter|target|time|chip/i.test(c.check))) {
+      checks.push({ check: 'playwright.pws08.filters', passed: false, field: 'checks', expected: 'PWS-08 review filter/chip check', actual: 'missing' })
+    }
     const launchOk = isPlainObject(launched) && (launched.ok === true || launched.status === 'pass') && !(Array.isArray(launched.consoleErrors) && launched.consoleErrors.length > 0)
     checks.push({ check: 'playwright.session', passed: launchOk, field: 'status', expected: 'pass', actual: launchOk ? 'pass' : 'fail' })
     if (Array.isArray(launched?.consoleErrors) && launched.consoleErrors.length > 0) {
@@ -336,7 +350,19 @@ export async function runPlaywrightSession(input: unknown, env: unknown, context
         checks.push({ check: `playwright.parity.${i}`, passed: p.value.equal, field: `parity/${i}`, expected: 'ui/mcp parity equal', actual: p.value.equal ? 'equal' : 'differs' })
       }
     }
-    const markers: string[] = Array.isArray(envObj.markers) ? envObj.markers.filter((m: unknown): m is string => typeof m === 'string' && m.length > 0 && m.length <= 256) : []
+    let markers: string[] = []
+    if (envObj.markers !== undefined) {
+      if (!Array.isArray(envObj.markers) || envObj.markers.length === 0 || envObj.markers.length > 100) return fail(operation, 'InvalidArgument', ctx, { field: 'markers', detail: 'validated fake marker array required' })
+      for (let i = 0; i < envObj.markers.length; i += 1) {
+        const m = envObj.markers[i]
+        if (typeof m !== 'string' || m.length === 0 || m.length > 256 || hasLoneSurrogate(m)) return fail(operation, 'InvalidArgument', ctx, { field: `markers/${i}`, detail: 'invalid marker' })
+        markers.push(m)
+      }
+    } else {
+      const fixtureMarkers = await loadFixtureCorpus<{ marker: string }>('redaction-markers', path.resolve(process.cwd(), 'tests/fixtures/emerald'), ctx)
+      if (!fixtureMarkers.ok) return fixtureMarkers as Outcome<never>
+      markers = fixtureMarkers.value.entries.map((x) => x.marker)
+    }
     const artifacts: Array<{ name: string; content: string }> = []
     if (Array.isArray(launched?.artifacts)) {
       for (let i = 0; i < launched.artifacts.length; i += 1) {
@@ -351,15 +377,27 @@ export async function runPlaywrightSession(input: unknown, env: unknown, context
       let artifactRoot: string | undefined
       if (typeof closed.value.artifactRoot === 'string') {
         const root = path.resolve(closed.value.artifactRoot)
-        const bases = [path.resolve(process.cwd()), path.resolve(os.tmpdir())]
-        if (!bases.some((b) => root === b || root.startsWith(b + path.sep))) return fail(operation, 'PathOutsideProject', ctx, { field: '/artifactRoot' })
+        const tmpBase = await fs.realpath(os.tmpdir()).catch(() => path.resolve(os.tmpdir()))
+        const projectBase = await fs.realpath(process.cwd()).catch(() => path.resolve(process.cwd()))
+        if (!(root === tmpBase || root.startsWith(tmpBase + path.sep))) return fail(operation, 'PathOutsideProject', ctx, { field: '/artifactRoot', detail: 'artifact root must be under test temp root' })
+        if (root === projectBase || root.startsWith(projectBase + path.sep)) return fail(operation, 'PathOutsideProject', ctx, { field: '/artifactRoot', detail: 'artifact root must not be inside project tree' })
+        try {
+          const lst = await fs.lstat(root)
+          if (lst.isSymbolicLink()) return fail(operation, 'PathOutsideProject', ctx, { field: '/artifactRoot', detail: 'artifact root symlink refused' })
+          const real = await fs.realpath(root)
+          if (!(real === tmpBase || real.startsWith(tmpBase + path.sep)) || real === projectBase || real.startsWith(projectBase + path.sep)) {
+            return fail(operation, 'PathOutsideProject', ctx, { field: '/artifactRoot', detail: 'artifact root escapes test temp root' })
+          }
+        } catch (err: any) {
+          if (err && err.code !== 'ENOENT') return fail(operation, 'InvalidState', ctx, { field: '/artifactRoot', detail: 'artifact root cannot be inspected' })
+        }
         artifactRoot = root
       }
       for (let i = 0; i < artifacts.length; i += 1) {
         const raw = artifacts[i]!
         const clean = sanitizeArtifact(raw.content, markers)
-        const leakCheck = markers.length > 0 ? assertRedaction(clean, markers, ctx) : null
-        const redactionOk = leakCheck === null ? true : (leakCheck.ok && leakCheck.value.passed)
+        const leakCheck = assertRedaction(clean, markers, ctx)
+        const redactionOk = leakCheck.ok && leakCheck.value.passed
         checks.push({ check: `playwright.artifactRedacted.${i}`, passed: redactionOk, field: `artifacts/${i}`, expected: 'marker#artifact absent after sanitization', actual: redactionOk ? 'absent' : 'marker present' })
         if (redactionOk && artifactRoot) {
           try {

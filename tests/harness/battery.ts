@@ -5,6 +5,7 @@ import path from 'node:path'
 import { ATTACK_VECTORS, CONTRACTS, limitValue } from '../../src/shared/emerald/canonical.js'
 import { ok, type CorrelationContext, type Outcome } from '../../src/shared/emerald/result.js'
 import { isPlainObject } from '../../src/shared/emerald/validate.js'
+import { preflightPlaywrightSession } from './playwright.js'
 import {
   closedObject,
   fail,
@@ -132,16 +133,15 @@ export async function runBattery(input: unknown, env: unknown, context: HarnessC
     }
     const parks: ParkRecord[] = []
     let status: HarnessStatus = cases.some((c) => c.status === 'fail') ? 'fail' : cases.some((c) => c.status === 'park') ? 'park' : 'pass'
-    if (layer === 'live-electron' || layer === 'playwright') {
-      let display: string | undefined
-      if (isPlainObject(env) && (Object.prototype.hasOwnProperty.call(env, 'display') || Object.prototype.hasOwnProperty.call(env, 'waylandDisplay'))) {
-        const raw = (env as any).display !== undefined ? (env as any).display : (env as any).waylandDisplay
-        display = typeof raw === 'string' && raw.length > 0 ? raw : undefined
-      } else {
-        display = typeof process.env.DISPLAY === 'string' && process.env.DISPLAY.length > 0 ? process.env.DISPLAY : process.env.WAYLAND_DISPLAY
-      }
-      if (!display && !(isPlainObject(env) && (env as any).xvfbAvailable === true)) {
-        const park = { surface: layer === 'playwright' ? 'playwright-session' : 'live-electron', reason: 'display-unavailable' }
+    if ((layer === 'live-electron' || layer === 'playwright') && status !== 'fail') {
+      const envObj = isPlainObject(env) ? env as Record<string, unknown> : {}
+      const preflightKeys = ['display', 'waylandDisplay', 'xvfbAvailable', 'profilePath', 'engineStorePath', 'bridgeEndpoint', 'electronPath', 'electronAvailable', 'bridgeAuthReady'] as const
+      const opts: Record<string, unknown> = {}
+      for (const key of preflightKeys) if (envObj[key] !== undefined) opts[key] = envObj[key]
+      const preflight = layer === 'live-electron' ? await preflightLiveLeg(opts, ctx) : await preflightPlaywrightSession(opts, ctx)
+      if (!preflight.ok) return preflight as Outcome<never>
+      if (!preflight.value.usable) {
+        const park = preflight.value.park ?? { surface: layer === 'playwright' ? 'playwright-session' : 'live-electron', reason: 'display-unavailable' }
         parks.push(park)
         status = 'park'
         for (let i = 0; i < cases.length; i += 1) {
@@ -186,16 +186,21 @@ async function checkFreshDir(rawPath: unknown, field: string, ctx: CorrelationCo
   try {
     const st: Stats = await fs.stat(resolved)
     if (!st.isDirectory()) return fail('preflight-live-leg', 'InvalidArgument', ctx, { field, detail: 'expected directory' })
-  } catch {
-    return ok({ path: resolved, fresh: true, exists: false })
+  } catch (err: any) {
+    if (err && err.code === 'ENOENT') return ok({ path: resolved, fresh: true, exists: false })
+    return fail('preflight-live-leg', 'InvalidState', ctx, { field, detail: 'profile/store path could not be inspected' })
   }
   try {
     const real = await fs.realpath(resolved)
-    if (!allowedBases.some((b) => real === b || real.startsWith(b + path.sep))) return fail('preflight-live-leg', 'PathOutsideProject', ctx, { field, detail: 'symlink escapes allowed test roots' })
+    const realBases: string[] = []
+    for (const base of allowedBases) {
+      try { realBases.push(await fs.realpath(base)) } catch { realBases.push(base) }
+    }
+    if (!realBases.some((base) => real === base || real.startsWith(base + path.sep))) return fail('preflight-live-leg', 'PathOutsideProject', ctx, { field, detail: 'symlink escapes allowed test roots' })
     const entries = await fs.readdir(resolved)
     return ok({ path: resolved, fresh: entries.length === 0, exists: true })
   } catch {
-    return ok({ path: resolved, fresh: false, exists: false })
+    return fail('preflight-live-leg', 'InvalidState', ctx, { field, detail: 'profile/store path could not be read' })
   }
 }
 
@@ -208,29 +213,29 @@ async function runLivePreflight(input: Record<string, unknown>, ctx: Correlation
     return fail(operation, 'InvalidArgument', ctx, { field: '/display' })
   }
   const display = typeof displayRaw === 'string' && displayRaw.length > 0 ? displayRaw : null
-  let profileFresh = true
+  let profileFresh = false
   if (input.profilePath !== undefined) {
     const p = await checkFreshDir(input.profilePath, '/profilePath', ctx)
     if (!p.ok) return p as Outcome<never>
     profileFresh = p.value.fresh
   }
-  let engineStoreFresh = true
+  let engineStoreFresh = false
   if (input.engineStorePath !== undefined) {
     const e = await checkFreshDir(input.engineStorePath, '/engineStorePath', ctx)
     if (!e.ok) return e as Outcome<never>
     engineStoreFresh = e.value.fresh
   }
+  if (input.bridgeEndpoint !== undefined && typeof input.bridgeEndpoint !== 'string') return fail(operation, 'InvalidArgument', ctx, { field: '/bridgeEndpoint', detail: 'bridge endpoint must be a string' })
   const endpoint = typeof input.bridgeEndpoint === 'string' ? input.bridgeEndpoint : CONTRACTS.foundation.gnosisEndpoint
   const loopbackOnly = isLoopbackEndpoint(endpoint)
   const bridgeAuthReady = input.bridgeAuthReady === true
   let electronAvailable = input.electronAvailable !== false
-  if (input.electronPath !== undefined) {
-    if (typeof input.electronPath !== 'string' || input.electronPath.length === 0 || input.electronPath.includes('\0') || hasLoneSurrogate(input.electronPath)) return fail(operation, 'InvalidArgument', ctx, { field: '/electronPath' })
-    try {
-      await fs.access(input.electronPath)
-    } catch {
-      electronAvailable = false
+  if (electronAvailable) {
+    if (input.electronPath !== undefined && (typeof input.electronPath !== 'string' || input.electronPath.length === 0 || input.electronPath.includes('\0') || hasLoneSurrogate(input.electronPath))) {
+      return fail(operation, 'InvalidArgument', ctx, { field: '/electronPath' })
     }
+    const electronEntry = typeof input.electronPath === 'string' ? input.electronPath : path.resolve(process.cwd(), 'node_modules/provident-electron/dist/main/main.mjs')
+    try { await fs.access(electronEntry) } catch { electronAvailable = false }
   }
   let park: ParkRecord | undefined
   if (display === null) park = { surface: 'live-electron', reason: 'display-unavailable' }

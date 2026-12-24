@@ -80,15 +80,15 @@
     },
     {
       "path": "golden/exports/doc-fixture-a.json",
-      "sha256": "42288fdd650125838916aa29b0208a063c099fac1fe561a9313d1814f78fc8bb"
+      "sha256": "281ac8cefa6d1ca22ee0e776bf5eb3174f231ceb9b4a67557ff6b80841768046"
     },
     {
       "path": "golden/exports/doc-fixture-b.json",
-      "sha256": "eef6b5503191927209779247a1b2d50b77d2c737b136ed77c3f14442ae9fa16c"
+      "sha256": "3d6787e27063afcb5fecc5cafafb19075003e25c22f80e53000487684b582e13"
     },
     {
       "path": "golden/exports/doc-fixture-test.json",
-      "sha256": "8fbac7f37cab76c2275e7865d530107d8dc83a83481771fcb4d426a31a48fbf5"
+      "sha256": "829419b02d00f2ef19b29fcad7732c13189011ed44268ff227a502974dd64f1b"
     },
     {
       "path": "golden/gnosis/doc-fixture-a.json",

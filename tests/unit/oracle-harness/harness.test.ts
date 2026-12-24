@@ -1,5 +1,6 @@
 import { describe, expect, it, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { limitValue, TOOL_BY_NAME, TOOL_CATALOG } from '../../../src/shared/emerald/canonical.js'
@@ -18,6 +19,7 @@ import {
   compareExportBytes,
   getHarnessLogSink,
   loadFixtureCorpus,
+  makeFakeBridgeAuth,
   makeFakeCodeStore,
   makeFakeProviders,
   makeFakeToolCatalog,
@@ -38,6 +40,7 @@ import {
 } from '../../../tests/harness/index.js'
 
 const sha256Hex = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex')
+const lineCountOf = (text: string): number => text.length === 0 ? 0 : (text.endsWith('\n') ? text.split('\n').length - 1 : text.split('\n').length)
 const ctx: HarnessContext = { correlationId: FIXED_CORRELATION_ID, requestId: 'req-harness-0001' }
 const FIXED_ROOT = path.resolve(process.cwd(), 'tests/fixtures/emerald')
 
@@ -135,7 +138,7 @@ describe('oracle harness comparators', () => {
       sample.text.slice(0, -1) + (sample.text.endsWith('a') ? 'b' : 'a')
     ]
     for (const text of variants) {
-      const actual = { ...sample, text, sha256: sha256Hex(text), lineCount: text.split('\n').length }
+      const actual = { ...sample, text, sha256: sha256Hex(text), lineCount: lineCountOf(text) }
       const out = compareExportBytes(actual, sample, ctx)
       expect(out.ok && out.value.equal, JSON.stringify(text.slice(0, 20))).toBe(false)
       if (out.ok) expect(out.value.firstDifferenceOffset).toBeGreaterThanOrEqual(0)
@@ -160,6 +163,8 @@ describe('oracle harness comparators', () => {
       const out = compareExportBytes(actual, sample, ctx)
       expect(!out.ok && out.refusal.name, name).toBe(name)
     }
+    const forgedCount = compareExportBytes({ ...sample, lineCount: 999 }, sample, ctx)
+    expect(!forgedCount.ok && forgedCount.refusal.name).toBe('InvalidArgument')
     const lone = compareExportBytes({ ...sample, text: '\ud800' }, sample, ctx)
     expect(!lone.ok && lone.refusal.name).toBe('InvalidArgument')
   })
@@ -348,8 +353,10 @@ describe('oracle harness fakes and parity', () => {
     const unauth = await store.readFacts({ wikiId: 'wiki-prj-1', correlationId: FIXED_CORRELATION_ID })
     expect(!unauth.ok && unauth.refusal.name).toBe('Unauthenticated')
     store.injectFailure('query', 503, true)
-    const unavail = await store.subscribeChanges({ correlationId: FIXED_CORRELATION_ID })
-    expect(unavail.ok).toBe(true)
+    const unavail = await store.query({ query: 'x', mode: 'keyword', topK: 1, correlationId: FIXED_CORRELATION_ID })
+    expect(!unavail.ok && unavail.refusal.name).toBe('EngineUnavailable')
+    const changesOk = await store.subscribeChanges({ correlationId: FIXED_CORRELATION_ID })
+    expect(changesOk.ok).toBe(true)
     store.injectFailure('getProject', 422, true)
     const validation = await store.getProject({ projectId: 'prj-1', correlationId: FIXED_CORRELATION_ID })
     expect(!validation.ok && validation.refusal.name).toBe('ValidationError')
@@ -361,8 +368,12 @@ describe('oracle harness fakes and parity', () => {
     expect(providers.ok).toBe(true)
     if (providers.ok) {
       const emb = await providers.value.embedding.embed({ texts: ['x'], correlationId: FIXED_CORRELATION_ID })
-      expect(emb.ok).toBe(true)
-      if (emb.ok) expect(emb.value.vectors[0]!.length).toBe(3)
+      expect(!emb.ok && emb.refusal.name).toBe('ProviderError')
+      const unavailableProviders = makeFakeProviders({ embedding: { mode: 'unavailable' } }, ctx)
+      if (unavailableProviders.ok) {
+        const una = await unavailableProviders.value.embedding.embed({ texts: ['x'], correlationId: FIXED_CORRELATION_ID })
+        expect(!una.ok && una.refusal.name).toBe('ProviderUnavailable')
+      }
       const attr = await providers.value.attribution.proposeAttributions({ evidenceText: 'x', evidence: { documentId: 'd', nodeId: 'n' }, candidates: [{ citation: { documentId: 'd', nodeId: 'n' }, text: 'x' }], correlationId: FIXED_CORRELATION_ID })
       expect(!attr.ok && attr.refusal.name).toBe('AttributionInvalid')
       const run = await providers.value.testRunner.runTests({ projectId: 'prj-1', profileId: 'p', snapshotRef: 's', correlationId: FIXED_CORRELATION_ID })
@@ -393,6 +404,60 @@ describe('oracle harness fakes and parity', () => {
       expect(!guestMut.ok && guestMut.refusal.name).toBe('NotAuthorized')
       expect(catalog.decisions().some((d) => d.decision === 'allow')).toBe(true)
       expect(TOOL_CATALOG.filter((r) => r.reviewGated).map((r) => r.name)).toEqual(expect.arrayContaining(['emerald.fact.compile', 'emerald.attribution.propose']))
+      // Operator tier defaults apply when principal omits aiTier.
+      const noneCatalog = makeFakeToolCatalog({ operatorTier: 'none', principals: { p: { actorId: 'p-none', transport: 'window', roles: ['user'], kind: 'human' } } }, ctx)
+      expect(noneCatalog.ok).toBe(true)
+      if (noneCatalog.ok) {
+        const h = noneCatalog.value.principalHandle('p')
+        const deniedSearch = await noneCatalog.value.invoke({ tool: 'emerald.search.semantic', args: { projectId: 'prj-1', query: 'x' }, invocation: h, origin: 'human', correlationId: FIXED_CORRELATION_ID })
+        expect(!deniedSearch.ok && deniedSearch.refusal.name).toBe('AiTierDenied')
+        const deniedFact = await noneCatalog.value.invoke({ tool: 'emerald.fact.compile', args: { factKey: 'k' }, invocation: h, origin: 'human', correlationId: FIXED_CORRELATION_ID })
+        expect(!deniedFact.ok && deniedFact.refusal.name).toBe('AiTierDenied')
+      }
+      const nonGenCatalog = makeFakeToolCatalog({ operatorTier: 'non-generative', principals: { p: { actorId: 'p-ng', transport: 'window', roles: ['user'], kind: 'human' } } }, ctx)
+      expect(nonGenCatalog.ok).toBe(true)
+      if (nonGenCatalog.ok) {
+        const h = nonGenCatalog.value.principalHandle('p')
+        const allowedSearch = await nonGenCatalog.value.invoke({ tool: 'emerald.search.semantic', args: { projectId: 'prj-1', query: 'x' }, invocation: h, origin: 'human', correlationId: FIXED_CORRELATION_ID })
+        expect(allowedSearch.ok).toBe(true)
+        const deniedPropose = await nonGenCatalog.value.invoke({ tool: 'emerald.attribution.propose', args: {}, invocation: h, origin: 'human', correlationId: FIXED_CORRELATION_ID })
+        expect(!deniedPropose.ok && deniedPropose.refusal.name).toBe('AiTierDenied')
+      }
+      // D-20 review-action authority and self-approval denial.
+      const reviewCatalog = makeFakeToolCatalog({
+        operatorTier: 'full',
+        actingAgents: { 'rev-0123456789abcdef': 'window-admin' },
+        principals: {
+          agent: { actorId: 'agent-http', transport: 'http', roles: [], kind: 'agent' },
+          guest: { actorId: 'window-guest', transport: 'window', roles: ['guest'], kind: 'human', sessionId: 'session-guest' },
+          user: { actorId: 'window-user', transport: 'window', roles: ['user'], kind: 'human', sessionId: 'session-user' },
+          admin: { actorId: 'window-admin', transport: 'window', roles: ['admin'], kind: 'human', sessionId: 'session-admin' }
+        }
+      }, ctx)
+      expect(reviewCatalog.ok).toBe(true)
+      if (reviewCatalog.ok) {
+        const rc = reviewCatalog.value
+        for (const label of ['agent', 'guest', 'user']) {
+          const out = await rc.invoke({ tool: 'emerald.review.approve', args: { reviewId: 'rev-0123456789abcdef' }, invocation: rc.principalHandle(label), origin: label === 'agent' ? 'mcp' : 'human', correlationId: FIXED_CORRELATION_ID })
+          expect(!out.ok && out.refusal.name, label).toBe('NotAuthorized')
+        }
+        const self = await rc.invoke({ tool: 'emerald.review.approve', args: { reviewId: 'rev-0123456789abcdef' }, invocation: rc.principalHandle('admin'), origin: 'human', correlationId: FIXED_CORRELATION_ID })
+        expect(!self.ok && self.refusal.name).toBe('NotAuthorized')
+        const noSessionCatalog = makeFakeToolCatalog({ operatorTier: 'full', principals: { admin: { actorId: 'admin-2', transport: 'window', roles: ['admin'], kind: 'human' } } }, ctx)
+        if (noSessionCatalog.ok) {
+          const ns = await noSessionCatalog.value.invoke({ tool: 'emerald.review.approve', args: { reviewId: 'rev-0123456789abcdef' }, invocation: noSessionCatalog.value.principalHandle('admin'), origin: 'human', correlationId: FIXED_CORRELATION_ID })
+          expect(!ns.ok && ns.refusal.name).toBe('SessionRequired')
+        }
+        const declaredReview = rc.declare({ module: 'emerald-editor', tools: [{ tool: 'emerald.review.approve', internalName: 'module:emerald-editor.emerald.review.approve', group: 'emerald-review', mutates: true, uiAction: null, minAiTier: null, argSchema: {}, handler: async () => ({ ok: true, value: {} }) }] } as any)
+        expect(declaredReview.ok).toBe(true)
+        if (declaredReview.ok) {
+          const entry = (declaredReview.value as any).entries[0]
+          expect(entry.mcpExposed).toBe(false)
+          expect(entry.allowedTransports).toEqual(['window'])
+          expect(entry.allowedRoles).toEqual(['admin'])
+          expect(entry.selfApprovalDenied).toBe(true)
+        }
+      }
     }
     const conflictCatalog = makeFakeToolCatalog({ reviewGatedOverrides: { 'emerald.fact.compile': false } }, ctx)
     expect(conflictCatalog.ok).toBe(true)
@@ -445,7 +510,7 @@ describe('oracle harness review assertions', () => {
     }
     const stageTransport = {
       requestEvent: 'emerald.review.stageRequest', replyEvent: 'emerald.review.stageReply', correlationId: FIXED_CORRELATION_ID,
-      request: stageRequest, reply: { correlationId: FIXED_CORRELATION_ID, ok: true, result: stageResult }
+      request: stageRequest, reply: { correlationId: FIXED_CORRELATION_ID, ok: true, status: 'review-required', result: stageResult }
     }
     const expectation = {
       action: 'stage', origin: 'llm', tool: 'emerald.file.save', priorState: 'existing',
@@ -453,20 +518,22 @@ describe('oracle harness review assertions', () => {
       expect: {
         result: 'review-required', stageResult, stageTransport,
         authorityBeforeHash: 'hash-a', authorityAfterHash: 'hash-a', pendingStatus: 'pending',
-        highlights: [{ startLine: 1, endLine: 2 }], events: ['emerald.review.staged'], agentPing: false, agentFeedback: 'none',
+        highlights: [{ documentId: 'doc-1', path: 'src/a.ts', ranges: [{ startLine: 1, endLine: 2 }] }], events: ['emerald.review.staged'], agentPing: false, agentFeedback: 'none',
         mutationCalls: { createFact: 0, commitBatch: 0, approveStagedBatch: 0 }, approver: 'editor-ui'
       }
     }
     const input = {
       outcome: { ok: true, value: { status: 'review-required', reviewId: 'rev-0123456789abcdef', highlights: stageResult.highlights, targets: stageResult.targets } },
       stageResult, stageTransport, pending: { status: 'pending', candidateChange: { kind: 'save' } },
-      events: ['emerald.review.staged'], feedback: null, mutationCalls: { createFact: 0, commitBatch: 0, approveStagedBatch: 0 },
+      events: ['emerald.review.staged'], feedback: null, agentPing: false, mutationCalls: { createFact: 0, commitBatch: 0, approveStagedBatch: 0 },
       authorityHashBefore: 'hash-a', authorityHashAfter: 'hash-a', approver: 'editor-ui'
     }
     const good = assertReviewAction(input, expectation, ctx)
     expect(good.ok && good.value.passed, JSON.stringify(good)).toBe(true)
-    const badStage = assertReviewAction(input, { ...expectation, expect: { ...expectation.expect, stageTransport: { ...stageTransport, request: { ...stageRequest, tool: 'emerald.file.save' } } } }, ctx)
-    expect(!badStage.ok && badStage.refusal.name).toBe('UnknownField')
+    const badStageTool = assertReviewAction(input, { ...expectation, expect: { ...expectation.expect, stageTransport: { ...stageTransport, request: { ...stageRequest, tool: 'emerald.fact.compile' } } } }, ctx)
+    expect(!badStageTool.ok && badStageTool.refusal.name).toBe('InvalidArgument')
+    const badStageCorr = assertReviewAction(input, { ...expectation, expect: { ...expectation.expect, stageTransport: { ...stageTransport, reply: { ...stageTransport.reply, correlationId: 'corr-other-9999' } } } }, ctx)
+    expect(!badStageCorr.ok && badStageCorr.refusal.name).toBe('InvalidArgument')
     const comment = 'keep Bearer FAKE_BEARER_MARKER_8a2 and /home/harness-fake-path/secret.ts'
     const commentExpectation = {
       action: 'approve', origin: 'human', tool: 'emerald.review.approve', priorState: 'existing', comment,
@@ -481,9 +548,9 @@ describe('oracle harness review assertions', () => {
     const commentInput = {
       outcome: { ok: true, value: { status: 'approved', highlights: [] } },
       pending: null, events: ['emerald.review.approved', 'emerald.review.comment'],
-      feedback: { comment, retryRequested: false },
+      feedback: { comment, retryRequested: false, intact: true }, agentPing: false,
       log: [{ event: 'emerald.review.comment', detail: 'comment <redacted>' }],
-      commentEvents: [{ event: 'emerald.review.comment', comment: '<redacted>' }],
+      commentEvents: [{ event: 'emerald.review.comment', reviewId: 'rev-0123456789abcdef', action: 'approve', comment: '<redacted>', actingAgent: { principalId: 'agent-1', transport: 'http', tool: 'emerald.file.save', correlationId: FIXED_CORRELATION_ID }, target: [target], at: FIXED_CLOCK_AT }],
       mutationCalls: { approveStagedBatch: 1 }, approver: 'editor-ui', authorityHashBefore: 'h1', authorityHashAfter: 'h2'
     }
     const approved = assertReviewAction(commentInput, commentExpectation, ctx)
@@ -493,11 +560,11 @@ describe('oracle harness review assertions', () => {
     expect(leaked.ok && leaked.value.passed).toBe(false)
     if (leaked.ok) expect(JSON.stringify(leaked.value)).not.toContain('FAKE_BEARER_MARKER_8a2')
     const denied = assertReviewAction(
-      { outcome: { ok: false, refusal: { name: 'NotAuthorized', correlationId: FIXED_CORRELATION_ID } } },
+      { outcome: { ok: false, refusal: { name: 'NotAuthorized', correlationId: FIXED_CORRELATION_ID } }, pending: { status: 'pending' }, authorityHashBefore: 'h1', authorityHashAfter: 'h1', mutationCalls: { approveStagedBatch: 0, approvePendingFact: 0, createFact: 0 } },
       {
         action: 'approve', origin: 'mcp', tool: 'emerald.review.approve', priorState: 'existing',
         caller: { transport: 'mcp', kind: 'agent', roles: [] }, expectRefusal: 'NotAuthorized',
-        expect: { result: 'approved', authorityBeforeHash: 'h1', authorityAfterHash: 'h1', pendingStatus: 'pending', highlights: [], events: [], agentPing: false, agentFeedback: 'none' }
+        expect: { result: 'approved', authorityBeforeHash: 'h1', authorityAfterHash: 'h1', pendingStatus: 'pending', highlights: [], events: [], agentPing: false, agentFeedback: 'none', mutationCalls: { approveStagedBatch: 0, approvePendingFact: 0, createFact: 0 } }
       },
       ctx
     )
@@ -533,17 +600,22 @@ describe('oracle harness review assertions', () => {
       expectedFilterChips: ['bogus-chip']
     }, ctx)
     expect(!badChip.ok && badChip.refusal.name).toBe('SchemaMismatch')
+    const allIds = pendingRows.map((r) => r.reviewId).sort()
     const bulkOk = assertReviewQueue({
       rows: pendingRows,
       chips: ['emerald-review-filter-chip-origin'],
-      bulkResult: { outcome: 'committed', committedGroups: ['prj-a'], approvalCommitterPath: 'editor-ui -> gnosis-store.approveStagedBatch', feedback: [], commentEventCount: 0 }
+      bulkResult: { outcome: 'committed', committedGroups: ['prj-a', 'prj-b'], approvalCommitterPath: 'editor-ui -> gnosis-store.approveStagedBatch', feedback: [], commentEventCount: 0 }
     }, {
       filter: {}, listSnapshot: pendingRows.map((r) => r.reviewId), expectedMatchIds: pendingRows.map((r) => r.reviewId), expectedMatchCount: 3,
       expectedFilterChips: ['emerald-review-filter-chip-origin'],
       bulk: {
-        action: 'approve-all', filter: {}, reviewIdSnapshot: [pendingRows[0]!.reviewId], expectedCount: 1,
-        orderingKey: 'projectId asc, reviewId asc', projectGroups: [{ projectId: 'prj-a', reviewIds: [pendingRows[0]!.reviewId] }],
-        expect: { outcome: 'committed', committedGroups: ['prj-a'], approvalCommitterPath: 'editor-ui -> gnosis-store.approveStagedBatch' }
+        action: 'approve-all', filter: {}, reviewIdSnapshot: allIds, expectedCount: 3,
+        orderingKey: 'projectId asc, reviewId asc',
+        projectGroups: [
+          { projectId: 'prj-a', reviewIds: [pendingRows[0]!.reviewId, pendingRows[2]!.reviewId].sort() },
+          { projectId: 'prj-b', reviewIds: [pendingRows[1]!.reviewId] }
+        ],
+        expect: { outcome: 'committed', committedGroups: ['prj-a', 'prj-b'], approvalCommitterPath: 'editor-ui -> gnosis-store.approveStagedBatch' }
       }
     }, ctx)
     expect(bulkOk.ok && bulkOk.value.passed, JSON.stringify(bulkOk)).toBe(true)
@@ -555,12 +627,21 @@ describe('oracle harness review assertions', () => {
       filter: {}, listSnapshot: pendingRows.map((r) => r.reviewId), expectedMatchIds: pendingRows.map((r) => r.reviewId), expectedMatchCount: 3,
       expectedFilterChips: [],
       bulk: {
-        action: 'approve-all', filter: {}, reviewIdSnapshot: [pendingRows[0]!.reviewId], expectedCount: 1,
-        orderingKey: 'projectId asc, reviewId asc', projectGroups: [{ projectId: 'prj-a', reviewIds: [pendingRows[0]!.reviewId] }],
+        action: 'approve-all', filter: {}, reviewIdSnapshot: allIds, expectedCount: 3,
+        orderingKey: 'projectId asc, reviewId asc',
+        projectGroups: [
+          { projectId: 'prj-a', reviewIds: [pendingRows[0]!.reviewId, pendingRows[2]!.reviewId].sort() },
+          { projectId: 'prj-b', reviewIds: [pendingRows[1]!.reviewId] }
+        ],
         expect: { outcome: 'ConflictError', failedGroup: 'prj-a', listedReviewIds: [pendingRows[0]!.reviewId] }
       }
     }, ctx)
     expect(drift.ok && drift.value.passed).toBe(true)
+    const badChipFilter = assertReviewQueue({ rows: pendingRows, chips: ['emerald-shell-root'] }, {
+      filter: {}, listSnapshot: pendingRows.map((r) => r.reviewId), expectedMatchIds: pendingRows.map((r) => r.reviewId), expectedMatchCount: 3,
+      expectedFilterChips: ['emerald-shell-root']
+    }, ctx)
+    expect(!badChipFilter.ok && badChipFilter.refusal.name).toBe('SchemaMismatch')
   })
 })
 
@@ -641,21 +722,26 @@ describe('oracle harness battery, live/Playwright preflight, and release gate', 
     const livePass = await runLiveElectronLeg({ batteryId: 'ATK-E2E-11', display: ':0', profilePath: profile, engineStorePath: engineStore, electronPath: electronFile, bridgeAuthReady: true }, { execute: async () => ({ ok: true }) }, ctx)
     expect(livePass.ok && livePass.value.status === 'pass').toBe(true)
 
-    const pwNoDisplay = await preflightPlaywrightSession({ display: null, waylandDisplay: null, xvfbAvailable: false, electronAvailable: true, bridgeAuthReady: true }, ctx)
+    const pwProfile = await tempDir('pw-profile-')
+    const pwEngine = await tempDir('pw-engine-')
+    const pwBase = { profilePath: pwProfile, engineStorePath: pwEngine }
+    const pwNoDisplay = await preflightPlaywrightSession({ ...pwBase, display: null, waylandDisplay: null, xvfbAvailable: false, electronAvailable: true, bridgeAuthReady: true }, ctx)
     expect(pwNoDisplay.ok && !pwNoDisplay.value.usable && pwNoDisplay.value.park?.reason).toBe('display-unavailable')
-    const pwXvfb = await preflightPlaywrightSession({ display: null, waylandDisplay: null, xvfbAvailable: true, electronAvailable: true, bridgeAuthReady: true }, ctx)
+    const pwXvfb = await preflightPlaywrightSession({ ...pwBase, display: null, waylandDisplay: null, xvfbAvailable: true, electronAvailable: true, bridgeAuthReady: true }, ctx)
     expect(pwXvfb.ok && pwXvfb.value.usable && pwXvfb.value.displayMode).toBe('xvfb')
-    const pwWayland = await preflightPlaywrightSession({ display: null, waylandDisplay: 'wayland-0', electronAvailable: true, bridgeAuthReady: true }, ctx)
+    const pwWayland = await preflightPlaywrightSession({ ...pwBase, display: null, waylandDisplay: 'wayland-0', electronAvailable: true, bridgeAuthReady: true }, ctx)
     expect(pwWayland.ok && pwWayland.value.usable && pwWayland.value.displayMode).toBe('wayland')
-    const pwNonLoop = await preflightPlaywrightSession({ display: ':0', electronAvailable: true, bridgeAuthReady: true, bridgeEndpoint: 'http://192.168.1.2:3789' }, ctx)
+    const pwNonLoop = await preflightPlaywrightSession({ ...pwBase, display: ':0', electronAvailable: true, bridgeAuthReady: true, bridgeEndpoint: 'http://192.168.1.2:3789' }, ctx)
     expect(pwNonLoop.ok && pwNonLoop.value.park?.reason).toBe('non-loopback-service')
-    const pwNoElectron = await preflightPlaywrightSession({ display: ':0', electronAvailable: false, bridgeAuthReady: true }, ctx)
+    const pwNoElectron = await preflightPlaywrightSession({ ...pwBase, display: ':0', electronAvailable: false, bridgeAuthReady: true }, ctx)
     expect(pwNoElectron.ok && pwNoElectron.value.park?.reason).toBe('electron-unavailable')
-    const pwNoAuth = await preflightPlaywrightSession({ display: ':0', electronAvailable: true, bridgeAuthReady: false }, ctx)
+    const pwNoAuth = await preflightPlaywrightSession({ ...pwBase, display: ':0', electronAvailable: true, bridgeAuthReady: false }, ctx)
     expect(pwNoAuth.ok && pwNoAuth.value.park?.reason).toBe('bridge-auth-unavailable')
-    const pwReused = await preflightPlaywrightSession({ display: ':0', electronAvailable: true, bridgeAuthReady: true, profilePath: nonFreshProfile }, ctx)
+    const pwReused = await preflightPlaywrightSession({ ...pwBase, display: ':0', electronAvailable: true, bridgeAuthReady: true, profilePath: nonFreshProfile }, ctx)
     expect(!pwReused.ok && pwReused.refusal.name).toBe('InvalidState')
-    const pwUnknownKey = await preflightPlaywrightSession({ display: ':0', extra: 1 }, ctx)
+    const pwMissingPaths = await preflightPlaywrightSession({ display: ':0', electronAvailable: true, bridgeAuthReady: true }, ctx)
+    expect(!pwMissingPaths.ok && pwMissingPaths.refusal.name).toBe('MissingField')
+    const pwUnknownKey = await preflightPlaywrightSession({ ...pwBase, display: ':0', extra: 1 }, ctx)
     expect(!pwUnknownKey.ok && pwUnknownKey.refusal.name).toBe('UnknownField')
 
     for (const [tpl, subs] of [
@@ -683,12 +769,15 @@ describe('oracle harness battery, live/Playwright preflight, and release gate', 
     const extraSub = resolveCanonicalSelector({ nodeTemplate: 'emerald-shell-root', substitutions: { x: 'y' } }, ctx)
     expect(!extraSub.ok && extraSub.refusal.name).toBe('UnknownField')
 
-    const parkReport = await runPlaywrightSession({ sessionId: 'PWS-07', display: null, waylandDisplay: null, xvfbAvailable: false, electronAvailable: true, bridgeAuthReady: true }, {}, ctx)
+    const pwProfile2 = await tempDir('pw2-profile-')
+    const pwEngine2 = await tempDir('pw2-engine-')
+    const pwSessionBase = { profilePath: pwProfile2, engineStorePath: pwEngine2, display: ':0', electronAvailable: true, bridgeAuthReady: true }
+    const parkReport = await runPlaywrightSession({ ...pwSessionBase, sessionId: 'PWS-07', display: null, waylandDisplay: null, xvfbAvailable: false }, {}, ctx)
     expect(parkReport.ok && parkReport.value.layer === 'playwright' && parkReport.value.status === 'park').toBe(true)
     if (parkReport.ok) expect(parkReport.value.parks[0]!.reason).toBe('display-unavailable')
     const tamperedId = await runPlaywrightSession({ sessionId: 'PWS-99' }, {}, ctx)
     expect(!tamperedId.ok && tamperedId.refusal.name).toBe('SchemaMismatch')
-    const noLaunch = await runPlaywrightSession({ sessionId: 'PWS-01', display: ':0', electronAvailable: true, bridgeAuthReady: true }, {}, ctx)
+    const noLaunch = await runPlaywrightSession({ ...pwSessionBase, sessionId: 'PWS-01' }, {}, ctx)
     expect(noLaunch.ok && noLaunch.value.status).toBe('fail')
     const markers = ['FAKE_TOKEN_MARKER_9f3', 'Bearer FAKE_BEARER_MARKER_8a2', '/home/harness-fake-path/secret.ts']
     const artifactRoot = await tempDir('artifacts-')
@@ -696,7 +785,7 @@ describe('oracle harness battery, live/Playwright preflight, and release gate', 
       sessionId: 'PWS-17' as any
     }, {}, ctx)
     expect(!session.ok && session.refusal.name).toBe('SchemaMismatch')
-    const pws = await runPlaywrightSession({ sessionId: 'PWS-07', display: ':0', electronAvailable: true, bridgeAuthReady: true, artifactRoot }, {
+    const pws = await runPlaywrightSession({ ...pwSessionBase, sessionId: 'PWS-07', artifactRoot }, {
       markers,
       electronVersion: '44.4.5', playwrightVersion: '1.60.0', foundationVersion: '0.6.0', gnosisVersion: '0.0.0',
       runSession: async () => ({
@@ -725,9 +814,9 @@ describe('oracle harness battery, live/Playwright preflight, and release gate', 
       expect(artifact).not.toContain('/home/harness-fake-path')
       expect(artifact).toContain('<redacted>')
     }
-    const dispatchFail = await runPlaywrightSession({ sessionId: 'PWS-04', display: ':0', electronAvailable: true, bridgeAuthReady: true }, { runSession: async () => ({ ok: true, usedProvidentDispatch: true }) }, ctx)
+    const dispatchFail = await runPlaywrightSession({ ...pwSessionBase, sessionId: 'PWS-04' }, { runSession: async () => ({ ok: true, usedProvidentDispatch: true }) }, ctx)
     expect(dispatchFail.ok && dispatchFail.value.status).toBe('fail')
-    const consoleFail = await runPlaywrightSession({ sessionId: 'PWS-01', display: ':0', electronAvailable: true, bridgeAuthReady: true }, { runSession: async () => ({ ok: true, consoleErrors: ['error'] }) }, ctx)
+    const consoleFail = await runPlaywrightSession({ ...pwSessionBase, sessionId: 'PWS-01' }, { runSession: async () => ({ ok: true, consoleErrors: ['error'] }) }, ctx)
     expect(consoleFail.ok && consoleFail.value.status).toBe('fail')
   })
 
@@ -761,5 +850,168 @@ describe('oracle harness battery, live/Playwright preflight, and release gate', 
     expect(records[0]).toMatchObject({ subsystem: 'oracle-harness', event: 'compare-export', operation: 'compare-export', refusal: 'ExportMismatch', correlationId: FIXED_CORRELATION_ID })
     expect(records[0].detail.length).toBeLessThanOrEqual(limitValue('MAX_LOG_DETAIL_CHARS'))
     expect(getHarnessLogSink()).toBe(sink)
+  })
+})
+
+describe('oracle harness adversarial review regressions', () => {
+  it('closes fixture root symlink jail, symlink targets, and logs invalid paths', async () => {
+    const linkRoot = await tempDir('symlink-root-')
+    const link = path.join(linkRoot, 'escaped')
+    await fs.symlink('/', link)
+    const out = await resolveFixturePath(link, 'manifest.json', { correlationId: FIXED_CORRELATION_ID })
+    expect(!out.ok && out.refusal.name).toBe('PathOutsideProject')
+    const badRel = await resolveFixturePath(FIXED_ROOT, '../x', { correlationId: FIXED_CORRELATION_ID })
+    expect(!badRel.ok && badRel.refusal.name).toBe('PathInvalid')
+  })
+
+  it('requires all records, canonical levels, forbidden-key and raw-path checks in structured log/redaction assertions', async () => {
+    const clean = { level: 'warn', subsystem: 'oracle-harness', event: 'c', operation: 'c', correlationId: FIXED_CORRELATION_ID, at: FIXED_CLOCK_AT, refusal: 'PathInvalid', detail: 'invalid path' }
+    const multi = assertStructuredLog([clean, { ...clean, refusal: 'SchemaMismatch', level: 'warn', token: 'x' }], { subsystem: 'oracle-harness', event: 'c', operation: 'c' }, ctx)
+    expect(multi.ok && multi.value.passed).toBe(false)
+    const wrongLevel = assertStructuredLog({ ...clean, refusal: 'SchemaMismatch', level: 'warn' }, { subsystem: 'oracle-harness', event: 'c', operation: 'c' }, ctx)
+    expect(wrongLevel.ok && wrongLevel.value.passed).toBe(false)
+    const rawPath = assertStructuredLog({ ...clean, detail: 'failed at /home/harness-fake-path/secret.ts' }, { subsystem: 'oracle-harness', event: 'c', operation: 'c' }, ctx)
+    expect(rawPath.ok && rawPath.value.passed).toBe(false)
+    const redKey = assertRedaction({ cookie: '<redacted>', ok: true }, ['FAKE_TOKEN_MARKER_9f3'], ctx)
+    expect(redKey.ok && redKey.value.passed).toBe(false)
+    const rawPathRed = assertRedaction({ value: 'see /home/harness-fake-path/secret.ts' }, ['FAKE_TOKEN_MARKER_9f3'], ctx)
+    expect(rawPathRed.ok && rawPathRed.value.passed).toBe(false)
+    const big = assertRedaction({ blob: 'x'.repeat(limitValue('MAX_TOOL_ARG_BYTES') + 1) }, ['FAKE_TOKEN_MARKER_9f3'], ctx)
+    expect(!big.ok && big.refusal.name).toBe('OversizeInput')
+  })
+
+  it('fails review action assertions on omitted evidence and mismatched stage reply correlation', () => {
+    const missingEvidence = assertReviewAction({ outcome: { ok: true, value: { status: 'approved' } } }, {
+      action: 'approve', origin: 'human', tool: 'emerald.review.approve', priorState: 'existing', comment: 'ok',
+      caller: { transport: 'window', kind: 'human', roles: ['admin'] },
+      expect: {
+        result: 'approved', authorityBeforeHash: 'h1', authorityAfterHash: 'h2', pendingStatus: 'removed', highlights: [],
+        events: ['emerald.review.approved'], agentPing: false, agentFeedback: 'none', commentEventRedacted: true,
+        mutationCalls: { approveStagedBatch: 1 }, approver: 'editor-ui'
+      }
+    }, ctx)
+    expect(missingEvidence.ok && missingEvidence.value.passed).toBe(false)
+  })
+
+  it('rejects malformed release-gate parks, CLI writes to production paths, and P2/secret parity drift', async () => {
+    const layers = ['unit', 'integration', 'envelope', 'oracle', 'docs', 'live-electron', 'playwright'].map((layer) => ({ layer, status: 'pass', reportSha256: 'a'.repeat(64) }))
+    const passWithPark = collectReleaseGate({
+      layers: layers.map((l) => l.layer === 'playwright' ? { ...l, parks: [{ surface: 'playwright-session', reason: 'display-unavailable' }] } : l),
+      oracle: { status: 'pass', exportEqual: true, graphEqual: true, sha256: 'b'.repeat(64) },
+      docs: { generateClean: true, lintErrors: 0, pendingDecisionMarkers: 0, sha256: 'c'.repeat(64) }
+    }, ctx)
+    expect(!passWithPark.ok && passWithPark.refusal.name).toBe('InvalidArgument')
+    const parkWithoutRecord = collectReleaseGate({
+      layers: layers.map((l) => l.layer === 'playwright' ? { ...l, status: 'park' } : l),
+      oracle: { status: 'pass', exportEqual: true, graphEqual: true, sha256: 'b'.repeat(64) },
+      docs: { generateClean: true, lintErrors: 0, pendingDecisionMarkers: 0, sha256: 'c'.repeat(64) }
+    }, ctx)
+    expect(!parkWithoutRecord.ok && parkWithoutRecord.refusal.name).toBe('MissingField')
+    const outPath = path.resolve(process.cwd(), 'src', 'shared', 'emerald', '__should_not_exist__.json')
+    const cli = spawnSync(process.execPath, ['scripts/verify-oracle.mjs', '--out', outPath], { cwd: process.cwd(), encoding: 'utf8' })
+    expect(cli.status).not.toBe(0)
+    await expect(fs.stat(outPath)).rejects.toBeTruthy()
+    const base = { actor: 'a', transport: 'ui' as const, tool: 'emerald.file.save', normalizedArgs: '{"documentId":"doc-1"}', handlerTrace: ['gate', 'handler'], outcome: 'ok' as const, resultDigest: 'abc', revision: 1, correlationId: FIXED_CORRELATION_ID }
+    const p2Drift = recordParity({ parityClass: 'P2', ui: base, mcp: { ...base, transport: 'mcp' as const, normalizedArgs: '{"documentId":"doc-2"}' } }, ctx)
+    expect(p2Drift.ok && p2Drift.value.equal).toBe(false)
+    const marker = recordParity({ parityClass: 'P0', ui: base, mcp: { ...base, transport: 'mcp' as const, handlerTrace: ['FAKE_TOKEN_MARKER_9f3'] } }, ctx)
+    expect(!marker.ok && marker.refusal.name).toBe('InvalidArgument')
+  })
+
+  it('rejects fresh-store preflight bypasses, fail+park masking, provider rewrite requests, and PWS scaffolding is present', async () => {
+    const profile = await tempDir('fresh-p-')
+    const engineUsed = await tempDir('used-e-')
+    await fs.writeFile(path.join(engineUsed, 'x'), 'x')
+    const electronDir = await tempDir('el-')
+    const electronFile = path.join(electronDir, 'main.mjs')
+    await fs.writeFile(electronFile, '// el\n')
+    const omitted = await preflightLiveLeg({ display: ':0', electronPath: electronFile, bridgeAuthReady: true }, ctx)
+    expect(omitted.ok && omitted.value.park?.reason).toBe('profile-not-fresh')
+    const enginePark = await preflightLiveLeg({ display: ':0', profilePath: profile, engineStorePath: engineUsed, electronPath: electronFile, bridgeAuthReady: true }, ctx)
+    expect(enginePark.ok && enginePark.value.park?.reason).toBe('engine-store-not-fresh')
+    const failPark = await runBattery({ batteryId: 'ATK-E2E-11', layer: 'live-electron', cases: [{ caseId: 'fail', status: 'fail' }] }, { display: null }, ctx)
+    expect(failPark.ok && failPark.value.status).toBe('fail')
+    const providers = makeFakeProviders({}, ctx)
+    if (providers.ok) {
+      const rewrite = await providers.value.testRunner.runTests({ projectId: 'p', profileId: 'pr', snapshotRef: 's', correlationId: FIXED_CORRELATION_ID, rewriteSource: true } as any)
+      expect(!rewrite.ok && rewrite.refusal.name).toBe('UnsupportedEdit')
+      const transform = await providers.value.testRunner.runTests({ projectId: 'p', profileId: 'pr', snapshotRef: 's', correlationId: FIXED_CORRELATION_ID, transformSource: true } as any)
+      expect(!transform.ok && transform.refusal.name).toBe('OperationUnsupported')
+    }
+    const specs = await fs.readdir(path.resolve(process.cwd(), 'tests/e2e/playwright/sessions'))
+    expect(specs.filter((f) => /^pws-\d{2}\.spec\.ts$/.test(f)).length).toBe(15)
+    const pkg = JSON.parse(await fs.readFile(path.resolve(process.cwd(), 'package.json'), 'utf8'))
+    expect(pkg.scripts['e2e:playwright']).toBeTruthy()
+    expect(pkg.scripts['e2e:playwright:headed']).toBeTruthy()
+    expect(pkg.devDependencies['@playwright/test']).toBeTruthy()
+  })
+})
+
+describe('oracle harness fake bridge auth and control channel', () => {
+  it('OH-UT-29/36 enforces D-17/D-21/D-22 fail-closed claims, replay, revocation, rotation, control channel, and zero engine calls on refusal', async () => {
+    const now = Date.parse(FIXED_CLOCK_AT)
+    const claims = {
+      v: 1, aud: 'emerald-gnosis', scope: 'emerald-store:gnosis', sub: 'principal-agent-1', module: 'emerald-intelligence',
+      roles: [], kind: 'agent', transport: 'http', iat: now, exp: now + 300000, jti: 'a'.repeat(32), kid: 'ring-1'
+    }
+    const handle = { active: true, module: 'emerald-intelligence', principal: 'principal-agent-1', correlationId: FIXED_CORRELATION_ID, tool: 'emerald.fact.compile' }
+    const created = makeFakeBridgeAuth({ nowMs: now, keys: [{ kid: 'ring-1', publicKey: 'fake-key' }], activeKids: ['ring-1'] }, ctx)
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+    const auth = created.value
+    const good = auth.validateCall({ handle, claims }, { correlationId: FIXED_CORRELATION_ID })
+    expect(good.ok, JSON.stringify(good)).toBe(true)
+    if (good.ok) expect(good.value.authorship).toBe('Agent')
+    expect(auth.state().engineCalls).toBe(1)
+    // jti replay rejected with zero additional engine call
+    const replay = auth.validateCall({ handle, claims }, { correlationId: FIXED_CORRELATION_ID })
+    expect(!replay.ok && replay.refusal.name).toBe('Unauthenticated')
+    expect(auth.state().engineCalls).toBe(1)
+    // wrong audience / scope / module / expired / wrong handle -> Unauthenticated
+    const negatives: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+      [{ handle, claims: { ...claims, aud: 'other-service', jti: 'b'.repeat(32) } }, {}],
+      [{ handle, claims: { ...claims, scope: 'other-scope', jti: 'c'.repeat(32) } }, {}],
+      [{ handle, claims: { ...claims, module: 'emerald-tests', jti: 'd'.repeat(32) } }, {}],
+      [{ handle, claims: { ...claims, exp: now, jti: 'e'.repeat(32) } }, {}],
+      [{ handle: { ...handle, principal: 'other' }, claims: { ...claims, jti: 'f'.repeat(32) } }, {}],
+      [{ handle: { ...handle, revoked: true }, claims: { ...claims, jti: '1'.repeat(32) } }, {}]
+    ]
+    for (const [input, _] of negatives) {
+      const out = auth.validateCall(input, { correlationId: FIXED_CORRELATION_ID })
+      expect(!out.ok && ['Unauthenticated', 'NotAuthorized'].includes(out.refusal.name), JSON.stringify(input)).toBe(true)
+    }
+    expect(auth.state().engineCalls).toBe(1)
+    const bodyOverride = auth.validateCall({ handle, claims: { ...claims, jti: '2'.repeat(32) }, body: { caller: 'forged' } }, { correlationId: FIXED_CORRELATION_ID })
+    expect(!bodyOverride.ok && bodyOverride.refusal.name).toBe('UnknownField')
+    expect(auth.state().engineCalls).toBe(1)
+    // revocation by principal/session/module/jti immediate
+    auth.revoke({ kind: 'module', value: 'emerald-intelligence' })
+    const revokedModule = auth.validateCall({ handle, claims: { ...claims, jti: '3'.repeat(32) } }, { correlationId: FIXED_CORRELATION_ID })
+    expect(!revokedModule.ok && revokedModule.refusal.name).toBe('Unauthenticated')
+    // key rotation overlap and retirement
+    const auth2Result = makeFakeBridgeAuth({ nowMs: now, keys: [{ kid: 'k1', publicKey: 'fake-key' }], activeKids: ['k1'] }, ctx)
+    if (!auth2Result.ok) throw new Error('auth2')
+    const auth2 = auth2Result.value
+    auth2.rotateKey('k1', 'k2')
+    const oldKid = auth2.validateCall({ handle, claims: { ...claims, kid: 'k1', jti: '4'.repeat(32) } }, { correlationId: FIXED_CORRELATION_ID })
+    expect(oldKid.ok).toBe(true)
+    const newKid = auth2.validateCall({ handle, claims: { ...claims, kid: 'k2', jti: '5'.repeat(32) } }, { correlationId: FIXED_CORRELATION_ID })
+    expect(newKid.ok).toBe(true)
+    auth2.retireKey('k1')
+    const retired = auth2.validateCall({ handle, claims: { ...claims, kid: 'k1', jti: '6'.repeat(32) } }, { correlationId: FIXED_CORRELATION_ID })
+    expect(!retired.ok && retired.refusal.name).toBe('Unauthenticated')
+    // control channel: provision/rotate/retire/revoke; malformed/oversized leave state unchanged
+    const beforeState = JSON.stringify(auth2.state())
+    const malformed = auth2.applyControl('not-json', { correlationId: FIXED_CORRELATION_ID })
+    expect(!malformed.ok && malformed.refusal.name).toBe('Unauthenticated')
+    const oversized = auth2.applyControl('x'.repeat(limitValue('MAX_CONTROL_MESSAGE_BYTES') + 1), { correlationId: FIXED_CORRELATION_ID })
+    expect(!oversized.ok && oversized.refusal.name).toBe('OversizeInput')
+    expect(JSON.stringify(auth2.state())).toBe(beforeState)
+    const provision = auth2.applyControl({ op: 'provisionKey', kid: 'k3', alg: 'Ed25519', publicKey: 'fake-key-3' }, { correlationId: FIXED_CORRELATION_ID })
+    expect(provision.ok).toBe(true)
+    const revoke = auth2.applyControl({ op: 'revoke', subject: { kind: 'principal', value: 'principal-agent-1' } }, { correlationId: FIXED_CORRELATION_ID })
+    expect(revoke.ok).toBe(true)
+    expect(auth2.state().revokedPrincipals).toContain('principal-agent-1')
+    expect(auth2.state().activeKids).toContain('k3')
   })
 })

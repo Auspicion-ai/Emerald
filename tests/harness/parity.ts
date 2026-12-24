@@ -36,7 +36,7 @@ export interface ParityRecord {
 
 const PARITY_CLASSES = new Set(['P0', 'P1', 'P2', 'P3'])
 const FORBIDDEN_KEYS = new Set(['authorization', 'bearer', 'token', 'cookie', 'secret', 'capability', 'password', 'passphrase', 'stack', 'stackTrace', 'sourceText', 'requestBody', 'hostPath'])
-const SECRET_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+|"?\b(?:token|secret|password|cookie|capability|authorization)\b"?\s*[:=]/i
+const SECRET_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+|"?\b(?:token|secret|password|cookie|capability|authorization)\b"?\s*[:=]|\bFAKE_[A-Z0-9_]*(?:TOKEN|SECRET|COOKIE|BEARER|CAPABILITY|MARKER)[A-Z0-9_]*\b/i
 
 function validateTrace(operation: string, input: unknown, side: 'ui' | 'mcp', ctx: CorrelationContext): Outcome<ParityTrace> {
   if (!isPlainObject(input)) return fail(operation, 'InvalidArgument', ctx, { field: `/${side}`, detail: 'trace must be an object' })
@@ -132,10 +132,14 @@ export function recordParity(input: unknown, context: HarnessContext): Outcome<P
       cmp('outcome', ui.value.outcome, mcp.value.outcome)
       cmp('refusal', ui.value.refusal, mcp.value.refusal)
     } else if (parityClass === 'P2') {
-      // P2 ignores only actor/transport and requires refusal/correlation equality.
+      // P2 ignores only actor/transport and requires canonical fields/refusal/correlation equality.
       cmp('tool', ui.value.tool, mcp.value.tool)
+      cmp('normalizedArgs', ui.value.normalizedArgs, mcp.value.normalizedArgs)
+      cmp('handlerTrace', ui.value.handlerTrace, mcp.value.handlerTrace)
       cmp('outcome', ui.value.outcome, mcp.value.outcome)
       cmp('refusal', ui.value.refusal, mcp.value.refusal)
+      cmp('resultDigest', ui.value.resultDigest, mcp.value.resultDigest)
+      cmp('revision', ui.value.revision, mcp.value.revision)
       cmp('correlationId', ui.value.correlationId, mcp.value.correlationId)
     } else {
       cmp('tool', ui.value.tool, mcp.value.tool)

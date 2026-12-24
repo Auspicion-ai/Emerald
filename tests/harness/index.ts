@@ -10,3 +10,4 @@ export { PLAYWRIGHT_SESSION_IDS, preflightPlaywrightSession, runPlaywrightSessio
 export type { PlaywrightPreflight, PlaywrightSessionReport, CanonicalSelector, PlaywrightSessionId } from './playwright.js'
 export * from './parity.js'
 export * from './release-gate.js'
+export * from './bridge-auth.js'

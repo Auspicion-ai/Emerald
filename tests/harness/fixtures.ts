@@ -103,17 +103,24 @@ export async function resolveFixturePath(rootInput: unknown, relativeInput: unkn
   }
   if (Array.from(rootInput).length > limitValue('MAX_PATH_CHARS')) return fail(operation, 'PathInvalid', ctx, { field: '/root', detail: 'root path exceeds MAX_PATH_CHARS' })
   const relativeCheck = validateCanonicalPath(relativeInput, ctx, 'path')
-  if (!relativeCheck.ok) return refuse(relativeCheck.refusal.name, ctx, { field: 'path', detail: relativeCheck.refusal.detail })
+  if (!relativeCheck.ok) return fail(operation, relativeCheck.refusal.name, ctx, { field: 'path', detail: relativeCheck.refusal.detail })
   const root = path.resolve(rootInput)
   const allowedBases = [path.resolve(process.cwd()), path.resolve(os.tmpdir())]
   if (!allowedBases.some((base) => isInside(base, root))) {
     return fail(operation, 'PathOutsideProject', ctx, { field: '/root', detail: 'fixture root outside allowed test roots' })
+  }
+  const realBases: string[] = []
+  for (const base of allowedBases) {
+    try { realBases.push(await fs.realpath(base)) } catch { realBases.push(base) }
   }
   let rootReal: string
   try {
     rootReal = await fs.realpath(root)
   } catch {
     return fail(operation, 'DocumentNotFound', ctx, { field: '/root', detail: 'fixture root not found' })
+  }
+  if (!realBases.some((base) => isInside(base, rootReal))) {
+    return fail(operation, 'PathOutsideProject', ctx, { field: '/root', detail: 'fixture root symlink escapes allowed test roots' })
   }
   const target = path.resolve(rootReal, ...relativeCheck.value.split('/'))
   if (!isInside(rootReal, target)) return fail(operation, 'PathOutsideProject', ctx, { field: 'path', detail: 'path escapes fixture root' })
@@ -128,8 +135,8 @@ export async function resolveFixturePath(rootInput: unknown, relativeInput: unkn
       targetReal = await fs.realpath(target)
       if (!isInside(rootReal, targetReal)) return fail(operation, 'PathOutsideProject', ctx, { field: 'path', detail: 'target escapes fixture root' })
     }
-  } catch {
-    // Missing target is handled by callers (DocumentNotFound/MissingField).
+  } catch (err: any) {
+    if (err && err.code && err.code !== 'ENOENT') return fail(operation, 'PathInvalid', ctx, { field: 'path', detail: 'fixture path could not be inspected' })
   }
   return ok({ root, rootReal, relative: relativeCheck.value, target, ...(targetReal ? { targetReal } : {}) })
 }
@@ -179,7 +186,7 @@ async function readManifest(root: string, rootReal: string, ctx: CorrelationCont
     if (!resolved.ok) return resolved as Outcome<never>
     let bytes: Buffer
     try {
-      bytes = await fs.readFile(resolved.value.target)
+      bytes = await fs.readFile(resolved.value.targetReal ?? resolved.value.target)
     } catch {
       return fail('fixture-load', 'DocumentNotFound', ctx, { subject: pathCheck.value, field: 'path', detail: 'manifest file missing on disk' })
     }
@@ -197,7 +204,7 @@ async function readJsonFile(root: string, relative: string, ctx: CorrelationCont
   if (!resolved.ok) return resolved as Outcome<never>
   let bytes: Buffer
   try {
-    bytes = await fs.readFile(resolved.value.target)
+    bytes = await fs.readFile(resolved.value.targetReal ?? resolved.value.target)
   } catch {
     return fail(operation, 'DocumentNotFound', ctx, { subject: relative, field: 'path', detail: 'fixture file missing' })
   }
@@ -303,12 +310,21 @@ export async function makeFixtureProject(specInput: unknown, context: HarnessCon
       const wire = await readJsonFile(manifestInfo.value.root, wireRel, ctx, operation)
       if (!wire.ok) return wire as Outcome<never>
       const expValue = (exp.value as any).value
-      if (!isPlainObject(expValue)) return fail(operation, 'SchemaMismatch', ctx, { subject: exportRel, field: '/', detail: 'export fixture malformed' })
+      if (!isPlainObject(expValue) || typeof expValue.text !== 'string' || typeof expValue.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(expValue.sha256) ||
+          typeof expValue.lineCount !== 'number' || !Number.isInteger(expValue.lineCount) || expValue.lineCount < 0 ||
+          (expValue.revision !== undefined && (typeof expValue.revision !== 'number' || !Number.isInteger(expValue.revision)))) {
+        return fail(operation, 'SchemaMismatch', ctx, { subject: exportRel, field: '/', detail: 'export fixture malformed' })
+      }
+      if (sha256Hex(expValue.text) !== expValue.sha256) return fail(operation, 'SchemaMismatch', ctx, { subject: exportRel, field: '/sha256', detail: 'export fixture self-digest mismatch' })
+      const ontologyBase = (ontologyInfo.value as any).value
+      if (!isPlainObject(ontologyBase) || !Array.isArray(ontologyBase.nodeTypes) || !Array.isArray(ontologyBase.declareOrder) || !Array.isArray(ontologyBase.refusalDescriptors)) {
+        return fail(operation, 'SchemaMismatch', ctx, { subject: 'golden/ontology/ontology.json', field: '/', detail: 'ontology fixture malformed' })
+      }
       const exportSample: ExportSample = {
-        text: String((expValue as any).text ?? ''),
-        sha256: String((expValue as any).sha256 ?? ''),
-        lineCount: Number((expValue as any).lineCount ?? 0),
-        revision: Number((expValue as any).revision ?? 1)
+        text: expValue.text,
+        sha256: expValue.sha256,
+        lineCount: expValue.lineCount,
+        revision: typeof expValue.revision === 'number' ? expValue.revision : 1
       }
       sourceDocumentIds[f.path] = f.documentId
       goldenGraphSha256[f.documentId] = sha256Hex(canonicalJsonString((graph.value as any).value))
@@ -319,14 +335,14 @@ export async function makeFixtureProject(specInput: unknown, context: HarnessCon
         sourceText: text,
         graph: (graph.value as any).value,
         gnosisWire: (wire.value as any).value,
-        ontology: (ontologyInfo.value as any).value as OntologyFixture,
+        ontology: JSON.parse(JSON.stringify(ontologyInfo.value.value)) as OntologyFixture,
         exportSample
       })
     }
-    const projectId = 'prj-fixture'
-    const wikiId = 'wiki-prj-fixture'
-    const manifestDocumentId = 'doc-manifest-fixture'
-    const derivedDocumentIds = { 'test-run': 'doc-test-run-fixture' }
+    const projectId = typeof projectSpec.projectId === 'string' && /^prj-[a-z0-9][a-z0-9-]{2,63}$/.test(projectSpec.projectId) ? projectSpec.projectId : 'prj-fixture'
+    const wikiId = typeof projectSpec.wikiId === 'string' && projectSpec.wikiId.length > 0 ? projectSpec.wikiId : 'wiki-prj-fixture'
+    const manifestDocumentId = typeof projectSpec.manifestDocumentId === 'string' && projectSpec.manifestDocumentId.length > 0 ? projectSpec.manifestDocumentId : 'doc-manifest-fixture'
+    const derivedDocumentIds = { 'test-run': typeof projectSpec.testRunDocumentId === 'string' && projectSpec.testRunDocumentId.length > 0 ? projectSpec.testRunDocumentId : 'doc-test-run-fixture' }
     const fixtureManifest: ProjectFixtureManifest = {
       schema: 'emerald-oracle-fixtures/1',
       projectId,
@@ -344,6 +360,9 @@ export async function makeFixtureProject(specInput: unknown, context: HarnessCon
       }))
     }
     const testRunFixture = (testRunInfo.value as any).value as TestRunFixture
+    if (!isPlainObject(testRunFixture) || testRunFixture.schema !== 'emerald-test-run/1' || !Array.isArray(testRunFixture.transformRequests) || !isPlainObject(testRunFixture.goldenRecord)) {
+      return fail(operation, 'SchemaMismatch', ctx, { subject: 'golden/test-runs/test-run.json', field: '/', detail: 'test-run fixture malformed' })
+    }
     const project: FixtureProject = {
       projectId,
       wikiId,

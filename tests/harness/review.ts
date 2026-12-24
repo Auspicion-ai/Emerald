@@ -26,6 +26,7 @@ import {
   canonicalRefusalName,
   checkPayloadBound,
   closedObject,
+  FIXED_CLOCK_AT,
   fail,
   hasLoneSurrogate,
   sanitizeMismatchValue,
@@ -35,6 +36,10 @@ import {
 import type { AssertionCheck, AssertionResult } from './assertions.js'
 
 const LAYOUT_NODES = new Set<string>((LAYOUT.nodes as readonly string[]).filter((n) => !n.includes('<')))
+const REVIEW_FILTER_NODE_SET = new Set<string>([
+  ...(Object.values(REVIEW_POLICY.queuePane.filterNodes as Record<string, string>) as string[]),
+  ...(LAYOUT.nodes as readonly string[]).filter((n) => n.startsWith('emerald-review-filter-chip-'))
+])
 const ACTION_TOOLS = new Set(REVIEW_POLICY.reviewActions.tools as readonly string[])
 const BULK_ACTIONS = new Set(REVIEW_POLICY.queuePane.bulkActions as readonly string[])
 const REVIEW_EVENTS = new Set(REVIEW_POLICY.events as readonly string[])
@@ -65,18 +70,35 @@ function validateCaller(value: unknown, ctx: CorrelationContext): Outcome<{ tran
   return ok({ transport: c.transport as any, ...(typeof c.kind === 'string' ? { kind: c.kind as any } : {}), roles })
 }
 
-function validateHighlightRanges(value: unknown, ctx: CorrelationContext, field: string): Outcome<Array<{ startLine: number; endLine: number }>> {
-  if (!Array.isArray(value)) return fail('assert-review-action', 'InvalidArgument', ctx, { field, detail: 'expected range array' })
-  if (value.length > limitValue('MAX_SOURCE_FILE_LINES')) return fail('assert-review-action', 'OversizeInput', ctx, { field })
-  const out: Array<{ startLine: number; endLine: number }> = []
+function validateReviewHighlightList(value: unknown, ctx: CorrelationContext, field: string): Outcome<Array<{ documentId: string; path?: string; ranges: Array<{ startLine: number; endLine: number }> }>> {
+  if (!Array.isArray(value)) return fail('assert-review-action', 'InvalidArgument', ctx, { field, detail: 'expected ReviewHighlight[] array' })
+  if (value.length > limitValue('MAX_PROJECT_FILES')) return fail('assert-review-action', 'OversizeInput', ctx, { field })
+  const out: Array<{ documentId: string; path?: string; ranges: Array<{ startLine: number; endLine: number }> }> = []
   for (let i = 0; i < value.length; i += 1) {
-    const r = value[i]
-    if (!isPlainObject(r)) return fail('assert-review-action', 'InvalidArgument', ctx, { field: `${field}/${i}` })
-    for (const key of Object.keys(r)) if (key !== 'startLine' && key !== 'endLine') return fail('assert-review-action', 'UnknownField', ctx, { field: `${field}/${i}/${key}` })
-    if (typeof r.startLine !== 'number' || typeof r.endLine !== 'number' || !Number.isInteger(r.startLine) || !Number.isInteger(r.endLine) || r.startLine < 1 || r.endLine < r.startLine) {
-      return fail('assert-review-action', 'InvalidArgument', ctx, { field: `${field}/${i}`, detail: 'valid start/end lines required' })
+    const h = value[i]
+    if (!isPlainObject(h)) return fail('assert-review-action', 'InvalidArgument', ctx, { field: `${field}/${i}`, detail: 'expected per-document ReviewHighlight object' })
+    for (const key of Object.keys(h)) {
+      if (!['documentId', 'path', 'ranges'].includes(key)) {
+        if (key === 'ranges') return fail('assert-review-action', 'InvalidArgument', ctx, { field: `${field}/${i}`, detail: 'divergent highlight shape' })
+        return fail('assert-review-action', 'UnknownField', ctx, { field: `${field}/${i}/${key}` })
+      }
     }
-    out.push({ startLine: r.startLine, endLine: r.endLine })
+    if (typeof h.documentId !== 'string' || h.documentId.length === 0 || h.documentId.length > 128) return fail('assert-review-action', 'InvalidArgument', ctx, { field: `${field}/${i}/documentId` })
+    if (h.path !== undefined) {
+      if (typeof h.path !== 'string' || h.path.length === 0 || h.path.length > limitValue('MAX_PATH_CHARS')) return fail('assert-review-action', 'InvalidArgument', ctx, { field: `${field}/${i}/path` })
+    }
+    if (!Array.isArray(h.ranges)) return fail('assert-review-action', 'InvalidArgument', ctx, { field: `${field}/${i}/ranges`, detail: 'highlight ranges must be array' })
+    const ranges: Array<{ startLine: number; endLine: number }> = []
+    for (let j = 0; j < h.ranges.length; j += 1) {
+      const r = h.ranges[j]
+      if (!isPlainObject(r)) return fail('assert-review-action', 'InvalidArgument', ctx, { field: `${field}/${i}/ranges/${j}` })
+      for (const key of Object.keys(r)) if (key !== 'startLine' && key !== 'endLine') return fail('assert-review-action', 'UnknownField', ctx, { field: `${field}/${i}/ranges/${j}/${key}` })
+      if (typeof r.startLine !== 'number' || typeof r.endLine !== 'number' || !Number.isInteger(r.startLine) || !Number.isInteger(r.endLine) || r.startLine < 1 || r.endLine < r.startLine) {
+        return fail('assert-review-action', 'InvalidArgument', ctx, { field: `${field}/${i}/ranges/${j}`, detail: 'valid start/end lines required' })
+      }
+      ranges.push({ startLine: r.startLine, endLine: r.endLine })
+    }
+    out.push({ documentId: h.documentId, ...(typeof h.path === 'string' ? { path: h.path } : {}), ranges })
   }
   return ok(out)
 }
@@ -91,35 +113,69 @@ function validateStageTransport(value: unknown, ctx: CorrelationContext): Outcom
   if (typeof t.correlationId !== 'string' || t.correlationId.length > limitValue('MAX_CORRELATION_ID_CHARS') || !new RegExp(ID_PATTERNS.correlation).test(t.correlationId)) {
     return fail('assert-review-action', 'InvalidArgument', ctx, { field: '/expect/stageTransport/correlationId', detail: 'invalid correlationId' })
   }
-  const corrId = { ok: true as const, value: t.correlationId as string }
+  const corrId = t.correlationId as string
   if (!isPlainObject(t.request) || !isPlainObject(t.reply)) return fail('assert-review-action', 'InvalidArgument', ctx, { field: '/expect/stageTransport', detail: 'request/reply required' })
-  const requestForValidation = { ...(t.request as Record<string, unknown>), correlationId: t.correlationId }
-  if (!isPlainObject(t.request) || !Object.prototype.hasOwnProperty.call(t.request, 'actingAgent') || typeof (t.request as any).actingAgent?.tool !== 'string') {
+  const reqRaw = t.request as Record<string, unknown>
+  if (Object.prototype.hasOwnProperty.call(reqRaw, 'correlationId') && reqRaw.correlationId !== corrId) {
+    return fail('assert-review-action', 'InvalidArgument', ctx, { field: '/expect/stageTransport/request/correlationId', detail: 'request correlationId mismatch' })
+  }
+  const reqCopy: Record<string, unknown> = { ...reqRaw, correlationId: corrId }
+  if (Object.prototype.hasOwnProperty.call(reqCopy, 'tool')) {
+    const topTool = reqCopy.tool
+    if (typeof topTool !== 'string' || !isPlainObject(reqCopy.actingAgent) || (reqCopy.actingAgent as any).tool !== topTool) {
+      return fail('assert-review-action', 'InvalidArgument', ctx, { field: '/expect/stageTransport/request/tool', detail: 'top-level tool must match actingAgent.tool' })
+    }
+    delete reqCopy.tool
+  }
+  if (!Object.prototype.hasOwnProperty.call(reqCopy, 'actingAgent') || typeof (reqCopy as any).actingAgent?.tool !== 'string') {
     return fail('assert-review-action', 'InvalidArgument', ctx, { field: '/expect/stageTransport/request' })
   }
-  const reqCheck = validateReviewStageRequest(requestForValidation, ctx)
+  const reqCheck = validateReviewStageRequest(reqCopy, ctx)
   if (!reqCheck.ok) return fail('assert-review-action', reqCheck.refusal.name, ctx, { field: '/expect/stageTransport/request', detail: reqCheck.refusal.detail })
-  if ((t.request as any).tool !== undefined) return fail('assert-review-action', 'UnknownField', ctx, { field: '/expect/stageTransport/request/tool', detail: 'tool belongs in actingAgent.tool' })
-  const reply = t.reply as Record<string, unknown>
-  if (reply.ok === true) {
-    const replyForValidation: Record<string, unknown> = {
-      ok: true,
-      status: 'review-required',
-      correlationId: t.correlationId,
-      highlights: ((reply.result as any)?.highlights ?? []),
-      targets: ((reply.result as any)?.targets ?? []),
-      expiresAt: new Date(Date.now() + 60000).toISOString(),
-      reviewId: (reply.result as any)?.reviewId
+  if ((reqCheck.value.actingAgent as any).correlationId !== corrId) {
+    return fail('assert-review-action', 'InvalidArgument', ctx, { field: '/expect/stageTransport/request/actingAgent/correlationId', detail: 'actingAgent correlation mismatch' })
+  }
+  const replyRaw = t.reply as Record<string, unknown>
+  if (replyRaw.correlationId !== corrId) {
+    return fail('assert-review-action', 'InvalidArgument', ctx, { field: '/expect/stageTransport/reply/correlationId', detail: 'reply correlationId mismatch' })
+  }
+  const reqRequestId = typeof reqCheck.value.requestId === 'string' ? reqCheck.value.requestId : undefined
+  if (replyRaw.requestId !== undefined && reqRequestId !== undefined && replyRaw.requestId !== reqRequestId) {
+    return fail('assert-review-action', 'InvalidArgument', ctx, { field: '/expect/stageTransport/reply/requestId', detail: 'reply requestId mismatch' })
+  }
+  if (replyRaw.ok === true) {
+    if (Object.prototype.hasOwnProperty.call(replyRaw, 'result')) {
+      if (replyRaw.status !== undefined && replyRaw.status !== 'review-required') return fail('assert-review-action', 'ValueOutOfRange', ctx, { field: '/expect/stageTransport/reply/status' })
+      const resultCheck = validateReviewStageResult(replyRaw.result, ctx)
+      if (!resultCheck.ok) return fail('assert-review-action', resultCheck.refusal.name, ctx, { field: '/expect/stageTransport/reply/result' })
+      const flat = {
+        ok: true,
+        status: 'review-required',
+        correlationId: corrId,
+        reviewId: resultCheck.value.reviewId,
+        highlights: resultCheck.value.highlights,
+        targets: resultCheck.value.targets,
+        expiresAt: reqCheck.value.expiresAt
+      }
+      const replyCheck = validateReviewStageReply(flat, ctx, { correlationId: corrId, ...(reqRequestId !== undefined ? { requestId: reqRequestId } : {}), nowMs: Date.parse(reqCheck.value.createdAt) })
+      if (!replyCheck.ok) return fail('assert-review-action', replyCheck.refusal.name, ctx, { field: '/expect/stageTransport/reply/result' })
+    } else {
+      const replyCheck = validateReviewStageReply(replyRaw, ctx, { correlationId: corrId, ...(reqRequestId !== undefined ? { requestId: reqRequestId } : {}), nowMs: Date.parse(reqCheck.value.createdAt) })
+      if (!replyCheck.ok) return fail('assert-review-action', replyCheck.refusal.name, ctx, { field: '/expect/stageTransport/reply' })
     }
-    const resultCheck = validateReviewStageResult(reply.result, ctx)
-    if (!resultCheck.ok) return fail('assert-review-action', resultCheck.refusal.name, ctx, { field: '/expect/stageTransport/reply/result' })
-    const replyCheck = validateReviewStageReply(replyForValidation, ctx, { correlationId: corrId.value })
-    if (!replyCheck.ok) return fail('assert-review-action', replyCheck.refusal.name, ctx, { field: '/expect/stageTransport/reply/result' })
-  } else if (reply.ok === false) {
-    const rn = canonicalRefusalName(reply.refusal, 'assert-review-action', ctx, '/expect/stageTransport/reply/refusal')
-    if (!rn.ok) return rn
-  } else return fail('assert-review-action', 'InvalidArgument', ctx, { field: '/expect/stageTransport/reply/ok' })
+  } else if (replyRaw.ok === false) {
+    if (replyRaw.status !== 'refused') return fail('assert-review-action', 'ValueOutOfRange', ctx, { field: '/expect/stageTransport/reply/status', detail: 'refusal reply requires status refused' })
+    const replyCheck = validateReviewStageReply(replyRaw, ctx, { correlationId: corrId, ...(reqRequestId !== undefined ? { requestId: reqRequestId } : {}) })
+    if (!replyCheck.ok) return fail('assert-review-action', checkRefusalName(replyCheck.refusal.name, ctx), ctx, { field: '/expect/stageTransport/reply' })
+    if (!replyCheck.value.ok) return fail('assert-review-action', 'SchemaMismatch', ctx, { field: '/expect/stageTransport/reply/ok', detail: 'expected refusal reply' })
+  } else {
+    return fail('assert-review-action', 'InvalidArgument', ctx, { field: '/expect/stageTransport/reply/ok' })
+  }
   return ok(t)
+}
+
+function checkRefusalName(name: string, ctx: CorrelationContext): any {
+  return canonicalRefusalName(name, 'assert-review-action', ctx, '/expect/stageTransport/reply/refusal').ok ? name : 'SchemaMismatch'
 }
 
 function outcomeRefusalName(value: any): string | undefined {
@@ -175,7 +231,7 @@ export function assertReviewAction(input: unknown, expectation: unknown, context
       if (typeof ex[hashKey] !== 'string' || ex[hashKey].length === 0 || ex[hashKey].length > 256) return fail(operation, 'InvalidArgument', ctx, { field: `/expect/${hashKey}` })
     }
     if (typeof ex.pendingStatus !== 'string' || !PENDING_STATUSES.has(ex.pendingStatus)) return fail(operation, 'ValueOutOfRange', ctx, { field: '/expect/pendingStatus' })
-    const expectedHighlights = validateHighlightRanges(ex.highlights, ctx, '/expect/highlights')
+    const expectedHighlights = validateReviewHighlightList(ex.highlights, ctx, '/expect/highlights')
     if (!expectedHighlights.ok) return expectedHighlights as Outcome<never>
     if (!Array.isArray(ex.events)) return fail(operation, 'InvalidArgument', ctx, { field: '/expect/events' })
     for (let i = 0; i < ex.events.length; i += 1) {
@@ -230,12 +286,22 @@ export function assertReviewAction(input: unknown, expectation: unknown, context
     const refusalName = outcomeRefusalName(evidence.outcome) ?? outcomeRefusalName(evidence)
     if (expectRefusal !== undefined) {
       check(checks, 'outcome.refusal', refusalName === expectRefusal, 'outcome', expectRefusal, refusalName ?? '<none>')
-      if (ex.mutationCalls !== undefined && evidence.mutationCalls !== undefined) {
+      if (!Object.prototype.hasOwnProperty.call(evidence, 'pending')) {
+        check(checks, 'pending.evidence', false, 'pending', 'pending evidence present', 'missing')
+      } else {
+        const pv = evidence.pending
+        const ps = pv === null ? 'removed' : isPlainObject(pv) ? pv.status : undefined
+        check(checks, 'pending.status', ps === ex.pendingStatus, 'pending.status', ex.pendingStatus, typeof ps === 'string' ? ps : '<missing>')
+      }
+      if (ex.mutationCalls !== undefined) {
+        if (!isPlainObject(evidence.mutationCalls)) check(checks, 'mutationCalls.evidence', false, 'mutationCalls', 'mutationCalls evidence object', 'missing')
         for (const [key, expectedCount] of Object.entries(ex.mutationCalls)) {
           const actualCount = isPlainObject(evidence.mutationCalls) ? evidence.mutationCalls[key] : undefined
           check(checks, `mutationCalls.${key}`, actualCount === expectedCount, `mutationCalls.${key}`, String(expectedCount), typeof actualCount === 'number' ? String(actualCount) : '<missing>')
         }
       }
+      check(checks, 'authority.beforeMatches', evidence.authorityHashBefore === ex.authorityBeforeHash, 'authorityHashBefore', 'expectation before hash', evidence.authorityHashBefore === ex.authorityBeforeHash ? 'match' : 'differs')
+      check(checks, 'authority.afterMatches', evidence.authorityHashAfter === ex.authorityAfterHash, 'authorityHashAfter', 'expectation after hash', evidence.authorityHashAfter === ex.authorityAfterHash ? 'match' : 'differs')
       return ok(result(checks))
     } else {
       check(checks, 'outcome.noRefusal', refusalName === undefined, 'outcome', 'no refusal', refusalName ?? '<none>')
@@ -254,15 +320,22 @@ export function assertReviewAction(input: unknown, expectation: unknown, context
         check(checks, 'stageResult.equal', sameStage, 'stageResult', 'matches expectation', sameStage ? 'match' : 'differs')
       }
     }
-    if (evidence.stageTransport !== undefined && ex.stageTransport !== undefined) {
-      const st = validateStageTransport(evidence.stageTransport, ctx)
-      if (!st.ok) check(checks, 'stageTransport.valid', false, 'stageTransport', 'canonical correlated bus envelope', 'malformed')
-      else {
-        let sameCorr = st.value.correlationId === ex.stageTransport.correlationId
-        let sameReq = canonicalJsonString(st.value.request) === canonicalJsonString(ex.stageTransport.request)
-        let sameReply = canonicalJsonString(st.value.reply) === canonicalJsonString(ex.stageTransport.reply)
-        check(checks, 'stageTransport.correlated', sameCorr && sameReq && sameReply, 'stageTransport', 'correlated request/reply match', sameCorr && sameReq && sameReply ? 'match' : 'differs')
+    if (ex.stageTransport !== undefined) {
+      if (evidence.stageTransport === undefined) {
+        check(checks, 'stageTransport.evidence', false, 'stageTransport', 'correlated bus envelope evidence', 'missing')
+      } else {
+        const st = validateStageTransport(evidence.stageTransport, ctx)
+        if (!st.ok) check(checks, 'stageTransport.valid', false, 'stageTransport', 'canonical correlated bus envelope', 'malformed')
+        else {
+          let sameCorr = st.value.correlationId === ex.stageTransport.correlationId
+          let sameReq = canonicalJsonString(st.value.request) === canonicalJsonString(ex.stageTransport.request)
+          let sameReply = canonicalJsonString(st.value.reply) === canonicalJsonString(ex.stageTransport.reply)
+          check(checks, 'stageTransport.correlated', sameCorr && sameReq && sameReply, 'stageTransport', 'correlated request/reply match', sameCorr && sameReq && sameReply ? 'match' : 'differs')
+        }
       }
+    }
+    if (!Object.prototype.hasOwnProperty.call(evidence, 'pending')) {
+      check(checks, 'pending.evidence', false, 'pending', 'pending evidence present', 'missing')
     }
     const pending = evidence.pending
     const pendingStatus = pending === null || pending === undefined ? 'removed' : (isPlainObject(pending) ? pending.status : undefined)
@@ -272,27 +345,32 @@ export function assertReviewAction(input: unknown, expectation: unknown, context
       check(checks, 'stale.candidateCleared', isPlainObject(stale) && stale.candidateChange === null, 'pending.candidateChange', 'null', isPlainObject(stale) ? (stale.candidateChange === null ? 'null' : 'present') : 'missing')
       check(checks, 'stale.lateRefusal', evidence.lateActionRefusal === 'ConflictError', 'lateActionRefusal', 'ConflictError', typeof evidence.lateActionRefusal === 'string' ? evidence.lateActionRefusal : '<missing>')
     }
-    if (evidence.highlights !== undefined) {
-      check(checks, 'highlights.equal', JSON.stringify(evidence.highlights) === JSON.stringify(expectedHighlights.value), 'highlights', 'expected highlight ranges', 'differs')
+    const candidateHighlights = evidence.highlights !== undefined ? evidence.highlights : value?.highlights
+    if (candidateHighlights === undefined) {
+      check(checks, 'highlights.evidence', false, 'highlights', 'canonical ReviewHighlight[] evidence', 'missing')
     } else {
-      const derived = value?.highlights
-      if (Array.isArray(derived)) {
-        const flat = derived.flatMap((h: any) => Array.isArray(h?.ranges) ? h.ranges : [])
-        const sameFlat = JSON.stringify(flat) === JSON.stringify(expectedHighlights.value)
-        check(checks, 'highlights.equal', sameFlat, 'highlights', 'expected highlight ranges', sameFlat ? 'match' : 'differs')
+      const hlCheck = validateReviewHighlightList(candidateHighlights, ctx, 'highlights')
+      if (!hlCheck.ok) {
+        check(checks, 'highlights.valid', false, 'highlights', 'canonical ReviewHighlight[]', 'malformed or divergent shape')
+      } else {
+        const sameHl = canonicalJsonString(hlCheck.value) === canonicalJsonString(expectedHighlights.value)
+        check(checks, 'highlights.equal', sameHl, 'highlights', 'expected ReviewHighlight[]', sameHl ? 'match' : 'differs')
       }
     }
-    const eventNames = Array.isArray(evidence.events)
-      ? evidence.events.map((ev: any) => typeof ev === 'string' ? ev : isPlainObject(ev) && typeof ev.name === 'string' ? ev.name : '<malformed>')
-      : []
-    check(checks, 'events.equal', JSON.stringify(eventNames) === JSON.stringify(ex.events), 'events', JSON.stringify(ex.events), JSON.stringify(eventNames))
-    const ping = typeof evidence.agentPing === 'boolean' ? evidence.agentPing : (typeof value?.agentPinged === 'boolean' ? value.agentPinged : false)
-    check(checks, 'agentPing', ping === ex.agentPing, 'agentPing', String(ex.agentPing), String(ping))
+    if (!Array.isArray(evidence.events)) {
+      check(checks, 'events.evidence', false, 'events', 'events evidence array', 'missing')
+    } else {
+      const eventNames = evidence.events.map((ev: any) => typeof ev === 'string' ? ev : isPlainObject(ev) && typeof ev.name === 'string' ? ev.name : '<malformed>')
+      check(checks, 'events.equal', JSON.stringify(eventNames) === JSON.stringify(ex.events), 'events', JSON.stringify(ex.events), JSON.stringify(eventNames))
+    }
+    const explicitPing = typeof evidence.agentPing === 'boolean' ? evidence.agentPing : (typeof value?.agentPinged === 'boolean' ? value.agentPinged : undefined)
+    check(checks, 'agentPing', explicitPing === ex.agentPing, 'agentPing', String(ex.agentPing), explicitPing === undefined ? '<missing>' : String(explicitPing))
     const feedback = evidence.feedback
     if (ex.agentFeedback === 'none') {
       check(checks, 'agentFeedback.none', feedback === null || feedback === undefined, 'feedback', 'none', feedback === undefined || feedback === null ? 'none' : 'present')
     } else {
       const okFeedback = isPlainObject(feedback) &&
+        feedback.intact !== false &&
         feedback.comment === ex.agentFeedback.comment &&
         feedback.retryRequested === ex.agentFeedback.retryRequested
       check(checks, 'agentFeedback.intact', okFeedback, 'feedback', 'bounded intact comment/retry', okFeedback ? 'match' : 'differs')
@@ -302,17 +380,39 @@ export function assertReviewAction(input: unknown, expectation: unknown, context
         check(checks, 'agentFeedback.notInStructuredCopy', !forbiddenInStructured, 'log/events', 'marker#feedback absent outside feedback path', forbiddenInStructured ? 'marker#feedback present' : 'absent')
       }
     }
-    if (ex.mutationCalls !== undefined && evidence.mutationCalls !== undefined) {
+    if (ex.commentEventRedacted === true) {
+      const ce = evidence.commentEvents
+      if (!Array.isArray(ce)) {
+        check(checks, 'commentEvents.evidence', false, 'commentEvents', 'comment event evidence array', 'missing')
+      } else {
+        const expectedCount = ex.events.filter((n: string) => n === 'emerald.review.comment').length
+        check(checks, 'commentEvents.count', ce.length === expectedCount, 'commentEvents.length', String(expectedCount), String(ce.length))
+        let payloadOk = true
+        for (const item of ce) {
+          if (!isPlainObject(item) || typeof item.reviewId !== 'string' || typeof item.action !== 'string' ||
+              typeof item.comment !== 'string' || !isPlainObject(item.actingAgent) || !Array.isArray(item.target) || typeof item.at !== 'string') {
+            payloadOk = false
+            break
+          }
+        }
+        check(checks, 'commentEvents.payload', payloadOk, 'commentEvents', 'canonical {reviewId,action,comment,actingAgent,target,at} payload', payloadOk ? 'valid' : 'malformed')
+        const rawComment = typeof e.comment === 'string' && e.comment.length > 0 ? e.comment : undefined
+        const markerLeaked = rawComment !== undefined && JSON.stringify(ce).includes(rawComment)
+        check(checks, 'commentEvents.redacted', !markerLeaked, 'commentEvents.comment', 'marker#comment absent', markerLeaked ? 'marker#comment present' : 'absent')
+      }
+    }
+    if (ex.mutationCalls !== undefined) {
+      if (!isPlainObject(evidence.mutationCalls)) {
+        check(checks, 'mutationCalls.evidence', false, 'mutationCalls', 'mutationCalls evidence object', 'missing')
+      }
       for (const [key, expectedCount] of Object.entries(ex.mutationCalls)) {
         const actualCount = isPlainObject(evidence.mutationCalls) ? evidence.mutationCalls[key] : undefined
         check(checks, `mutationCalls.${key}`, actualCount === expectedCount, `mutationCalls.${key}`, String(expectedCount), typeof actualCount === 'number' ? String(actualCount) : '<missing>')
       }
     }
     if (ex.approver !== undefined) check(checks, 'approver', evidence.approver === ex.approver, 'approver', String(ex.approver), typeof evidence.approver === 'string' ? evidence.approver : '<missing>')
-    if (evidence.authorityHashBefore !== undefined || evidence.authorityHashAfter !== undefined) {
-      check(checks, 'authority.beforeMatches', evidence.authorityHashBefore === ex.authorityBeforeHash, 'authorityHashBefore', 'expectation before hash', evidence.authorityHashBefore === ex.authorityBeforeHash ? 'match' : 'differs')
-      check(checks, 'authority.afterMatches', evidence.authorityHashAfter === ex.authorityAfterHash, 'authorityHashAfter', 'expectation after hash', evidence.authorityHashAfter === ex.authorityAfterHash ? 'match' : 'differs')
-    }
+    check(checks, 'authority.beforeMatches', evidence.authorityHashBefore === ex.authorityBeforeHash, 'authorityHashBefore', 'expectation before hash', evidence.authorityHashBefore === ex.authorityBeforeHash ? 'match' : 'differs')
+    check(checks, 'authority.afterMatches', evidence.authorityHashAfter === ex.authorityAfterHash, 'authorityHashAfter', 'expectation after hash', evidence.authorityHashAfter === ex.authorityAfterHash ? 'match' : 'differs')
     return ok(result(checks))
   } catch {
     return fail(operation, 'InternalError', ctx, { detail: 'review action assertion failed' })
@@ -344,7 +444,7 @@ export function assertReviewQueue(input: unknown, expectation: unknown, context:
     if (e.expectedMatchCount !== (e.expectedMatchIds as unknown[]).length) return fail(operation, 'InvalidArgument', ctx, { field: '/expectedMatchCount', detail: 'count must match expectedMatchIds length' })
     if (!Array.isArray(e.expectedFilterChips) || e.expectedFilterChips.length > 32) return fail(operation, 'InvalidArgument', ctx, { field: '/expectedFilterChips' })
     for (const chip of e.expectedFilterChips) {
-      if (typeof chip !== 'string' || !LAYOUT_NODES.has(chip)) return fail(operation, 'SchemaMismatch', ctx, { field: '/expectedFilterChips', detail: 'noncanonical filter chip node' })
+      if (typeof chip !== 'string' || !REVIEW_FILTER_NODE_SET.has(chip)) return fail(operation, 'SchemaMismatch', ctx, { field: '/expectedFilterChips', detail: 'noncanonical filter chip node' })
     }
     if (e.expectEmptyState !== undefined && typeof e.expectEmptyState !== 'boolean') return fail(operation, 'InvalidArgument', ctx, { field: '/expectEmptyState' })
     let bulkExpectation: Record<string, any> | undefined
@@ -356,23 +456,37 @@ export function assertReviewQueue(input: unknown, expectation: unknown, context:
       if (b.orderingKey !== 'projectId asc, reviewId asc') return fail(operation, 'SchemaMismatch', ctx, { field: '/bulk/orderingKey', detail: 'noncanonical bulk ordering key' })
       const snapCheck = validateReviewBulkSnapshot({ filter: b.filter, reviewIdSnapshot: b.reviewIdSnapshot, expectedCount: b.expectedCount }, ctx)
       if (!snapCheck.ok) return fail(operation, snapCheck.refusal.name, ctx, { field: `/bulk${snapCheck.refusal.field ?? ''}`, detail: snapCheck.refusal.detail })
+      if (canonicalJsonString(snapCheck.value.filter) !== canonicalJsonString(filterCheck.value)) {
+        return fail(operation, 'InvalidArgument', ctx, { field: '/bulk/filter', detail: 'bulk filter must equal active expectation filter' })
+      }
+      if (JSON.stringify([...snapCheck.value.reviewIdSnapshot].sort()) !== JSON.stringify([...e.expectedMatchIds as string[]].sort()) ||
+          snapCheck.value.expectedCount !== e.expectedMatchCount) {
+        return fail(operation, 'InvalidArgument', ctx, { field: '/bulk/reviewIdSnapshot', detail: 'bulk snapshot/count must match active filtered expectation' })
+      }
       if (b.comment !== undefined) {
         const cc = validateReviewComment(b.comment, ctx)
         if (!cc.ok) return fail(operation, cc.refusal.name, ctx, { field: '/bulk/comment' })
       }
       if (!Array.isArray(b.projectGroups)) return fail(operation, 'InvalidArgument', ctx, { field: '/bulk/projectGroups' })
       let prevProject = ''
+      const seenGroupReviewIds = new Set<string>()
       for (const group of b.projectGroups) {
         if (!isPlainObject(group) || typeof group.projectId !== 'string' || !Array.isArray(group.reviewIds)) return fail(operation, 'InvalidArgument', ctx, { field: '/bulk/projectGroups' })
         if (group.projectId < prevProject) return fail(operation, 'InvalidArgument', ctx, { field: '/bulk/projectGroups', detail: 'project groups not sorted projectId asc' })
+        if (group.projectId === prevProject) return fail(operation, 'InvalidArgument', ctx, { field: '/bulk/projectGroups', detail: 'duplicate project group' })
         prevProject = group.projectId
         let prevId = ''
         for (const rid of group.reviewIds) {
           const idc = validateReviewId(rid, ctx)
           if (!idc.ok) return fail(operation, idc.refusal.name, ctx, { field: '/bulk/projectGroups' })
+          if (seenGroupReviewIds.has(String(rid))) return fail(operation, 'InvalidArgument', ctx, { field: '/bulk/projectGroups', detail: 'duplicate reviewId across project groups' })
+          seenGroupReviewIds.add(String(rid))
           if (String(rid) < prevId) return fail(operation, 'InvalidArgument', ctx, { field: '/bulk/projectGroups', detail: 'reviewIds not sorted asc within group' })
           prevId = String(rid)
         }
+      }
+      if (JSON.stringify([...seenGroupReviewIds].sort()) !== JSON.stringify([...snapCheck.value.reviewIdSnapshot].sort())) {
+        return fail(operation, 'InvalidArgument', ctx, { field: '/bulk/projectGroups', detail: 'project groups must partition the snapshot' })
       }
       const expectClosed = closedObject(operation, b.expect, ['outcome', 'committedGroups', 'failedGroup', 'listedReviewIds', 'hiddenReviewIdsUntouched', 'feedback', 'commentEventCount', 'logRedacted', 'approvalCommitterPath'], ['outcome'], ctx, '/bulk/expect')
       if (!expectClosed.ok) return expectClosed as Outcome<never>
@@ -390,7 +504,12 @@ export function assertReviewQueue(input: unknown, expectation: unknown, context:
       const matching = evidence.rows.filter((row: any) => isPlainObject(row) && matchesFilter(row, filterCheck.value))
       matchIds = matching.map((r: any) => String(r.reviewId))
     } else if (Array.isArray(evidence.matchIds)) {
-      matchIds = evidence.matchIds.map((x: any) => String(x))
+      matchIds = []
+      for (let i = 0; i < evidence.matchIds.length; i += 1) {
+        const idc = validateReviewId(evidence.matchIds[i], ctx)
+        if (!idc.ok) return fail(operation, idc.refusal.name, ctx, { field: `matchIds/${i}` })
+        matchIds.push(idc.value)
+      }
     } else {
       check(checks, 'filter.matchIds', false, 'matchIds', 'expected match ids', 'missing evidence')
       return ok(result(checks))
@@ -400,6 +519,9 @@ export function assertReviewQueue(input: unknown, expectation: unknown, context:
     const matchCount = typeof evidence.matchCount === 'number' ? evidence.matchCount : matchIds.length
     check(checks, 'filter.matchCount', matchCount === e.expectedMatchCount, 'matchCount', String(e.expectedMatchCount), String(matchCount))
     if (Array.isArray(evidence.chips)) {
+      for (const chip of evidence.chips) {
+        if (typeof chip !== 'string' || !REVIEW_FILTER_NODE_SET.has(chip)) return fail(operation, 'SchemaMismatch', ctx, { field: 'chips', detail: 'noncanonical filter chip node' })
+      }
       check(checks, 'filter.chips', JSON.stringify(evidence.chips) === JSON.stringify(e.expectedFilterChips), 'chips', JSON.stringify(e.expectedFilterChips), JSON.stringify(evidence.chips))
     } else {
       check(checks, 'filter.chips', (e.expectedFilterChips as string[]).length === 0, 'chips', 'canonical chips present', 'missing evidence')

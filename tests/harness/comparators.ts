@@ -72,6 +72,76 @@ function validateGraphShape(operation: string, value: unknown, side: 'actual' | 
       if (!checked.ok) return checked as Outcome<never>
     }
   }
+  const validateNodeFields = (item: Record<string, unknown>, required: readonly string[], optional: readonly string[], path: string): Outcome<true> => {
+    const allow = new Set([...required, ...optional])
+    for (const key of Object.keys(item)) {
+      if (!allow.has(key)) return fail(operation, 'UnknownField', ctx, { field: path + '/' + key, detail: 'unrecognized graph node key' })
+    }
+    for (const key of required) {
+      if (!Object.prototype.hasOwnProperty.call(item, key) || item[key] === undefined) return fail(operation, 'MissingField', ctx, { field: path + '/' + key, detail: 'required graph node field missing' })
+    }
+    if (typeof item.id !== 'string' || item.id.length === 0) return fail(operation, 'SchemaMismatch', ctx, { field: path + '/id', detail: 'node id malformed' })
+    return ok(true)
+  }
+  for (let i = 0; i < (value.blocks as unknown[]).length; i += 1) {
+    const item = (value.blocks as unknown[])[i] as Record<string, unknown>
+    const c = validateNodeFields(item, ['id', 'parentId', 'blockKind', 'startLine', 'endLine', 'ordinalInParent'], ['name'], `/${side}/blocks/${i}`)
+    if (!c.ok) return c as Outcome<never>
+    if (typeof item.parentId !== 'string' || typeof item.blockKind !== 'string' || typeof item.startLine !== 'number' || typeof item.endLine !== 'number' || typeof item.ordinalInParent !== 'number') {
+      return fail(operation, 'SchemaMismatch', ctx, { field: `/${side}/blocks/${i}`, detail: 'malformed block node' })
+    }
+  }
+  for (let i = 0; i < (value.lines as unknown[]).length; i += 1) {
+    const item = (value.lines as unknown[])[i] as Record<string, unknown>
+    const c = validateNodeFields(item, ['id', 'line', 'text', 'parentBlockId'], [], `/${side}/lines/${i}`)
+    if (!c.ok) return c as Outcome<never>
+    if (typeof item.line !== 'number' || !Number.isInteger(item.line) || item.line < 1 || typeof item.text !== 'string' || (item.parentBlockId !== null && typeof item.parentBlockId !== 'string')) {
+      return fail(operation, 'SchemaMismatch', ctx, { field: `/${side}/lines/${i}`, detail: 'malformed line node' })
+    }
+  }
+  for (let i = 0; i < (value.declarations as unknown[]).length; i += 1) {
+    const item = (value.declarations as unknown[])[i] as Record<string, unknown>
+    const c = validateNodeFields(item, ['id', 'parentLine', 'declarationKind', 'name', 'symbolId', 'scopeBlockId', 'line', 'column', 'endColumn', 'exported'], ['moduleSpecifier', 'importedName', 'importedColumn', 'importedEndColumn'], `/${side}/declarations/${i}`)
+    if (!c.ok) return c as Outcome<never>
+    if (typeof item.name !== 'string' || typeof item.declarationKind !== 'string' || typeof item.exported !== 'boolean' || typeof item.line !== 'number') {
+      return fail(operation, 'SchemaMismatch', ctx, { field: `/${side}/declarations/${i}`, detail: 'malformed declaration node' })
+    }
+  }
+  for (let i = 0; i < (value.invocations as unknown[]).length; i += 1) {
+    const item = (value.invocations as unknown[])[i] as Record<string, unknown>
+    const c = validateNodeFields(item, ['id', 'parentLine', 'invocationKind', 'name', 'scopeBlockId', 'line', 'column', 'endColumn', 'resolution', 'target'], [], `/${side}/invocations/${i}`)
+    if (!c.ok) return c as Outcome<never>
+    if (typeof item.name !== 'string' || typeof item.invocationKind !== 'string' || !['resolved', 'external', 'unresolved'].includes(item.resolution as string)) {
+      return fail(operation, 'SchemaMismatch', ctx, { field: `/${side}/invocations/${i}`, detail: 'malformed invocation node' })
+    }
+    if (item.target !== null) {
+      if (!isPlainObject(item.target) || typeof (item.target as any).nodeId !== 'string' || typeof (item.target as any).symbolId !== 'string') {
+        return fail(operation, 'SchemaMismatch', ctx, { field: `/${side}/invocations/${i}/target`, detail: 'malformed invocation target' })
+      }
+    } else if (item.resolution === 'resolved') {
+      return fail(operation, 'SchemaMismatch', ctx, { field: `/${side}/invocations/${i}/target`, detail: 'resolved invocation requires target' })
+    }
+  }
+  for (let i = 0; i < (value.relations as unknown[]).length; i += 1) {
+    const rel = (value.relations as unknown[])[i]
+    if (!isPlainObject(rel)) return fail(operation, 'InvalidArgument', ctx, { field: `/${side}/relations/${i}`, detail: 'relation must be an object' })
+    for (const key of Object.keys(rel)) {
+      if (!['from', 'to', 'relationType', 'resolution'].includes(key)) return fail(operation, 'UnknownField', ctx, { field: `/${side}/relations/${i}/${key}`, detail: 'unrecognized relation key' })
+    }
+    for (const key of ['from', 'to', 'relationType', 'resolution']) {
+      if (!Object.prototype.hasOwnProperty.call(rel, key) || rel[key] === undefined) return fail(operation, 'MissingField', ctx, { field: `/${side}/relations/${i}/${key}`, detail: 'required relation field missing' })
+    }
+    for (const refKey of ['from', 'to'] as const) {
+      const ref = rel[refKey]
+      if (!isPlainObject(ref) || typeof ref.nodeId !== 'string' || (ref.documentId !== null && typeof ref.documentId !== 'string')) {
+        return fail(operation, 'SchemaMismatch', ctx, { field: `/${side}/relations/${i}/${refKey}`, detail: 'malformed relation endpoint' })
+      }
+      for (const key of Object.keys(ref)) if (!['documentId', 'nodeId'].includes(key)) return fail(operation, 'UnknownField', ctx, { field: `/${side}/relations/${i}/${refKey}/${key}`, detail: 'unrecognized relation endpoint key' })
+    }
+    if (typeof rel.relationType !== 'string' || (rel.resolution !== 'local' && rel.resolution !== 'cross-file')) {
+      return fail(operation, 'SchemaMismatch', ctx, { field: `/${side}/relations/${i}`, detail: 'malformed relation' })
+    }
+  }
   const nodeCount = 1 + value.blocks.length + value.lines.length + value.declarations.length + value.invocations.length
   if (nodeCount > limitValue('MAX_NODES_PER_GRAPH')) return fail(operation, 'OversizeInput', ctx, { subject: 'MAX_NODES_PER_GRAPH', field: `/${side}`, detail: 'limit MAX_NODES_PER_GRAPH exceeded' })
   if (value.relations.length > limitValue('MAX_EDGES_PER_GRAPH')) return fail(operation, 'OversizeInput', ctx, { subject: 'MAX_EDGES_PER_GRAPH', field: `/${side}/relations`, detail: 'limit MAX_EDGES_PER_GRAPH exceeded' })
@@ -96,6 +166,10 @@ function canonicalJsonStringSafe(value: unknown): Outcome<string> {
   }
 }
 
+function escapePointer(segment: string): string {
+  return segment.replace(/~/g, '~0').replace(/\//g, '~1')
+}
+
 function firstDifference(actual: unknown, expected: unknown, path = ''): { path: string; expected: string; actual: string } | undefined {
   if (Object.is(actual, expected)) return undefined
   if (Array.isArray(actual) && Array.isArray(expected)) {
@@ -111,11 +185,12 @@ function firstDifference(actual: unknown, expected: unknown, path = ''): { path:
   if (isPlainObject(actual) && isPlainObject(expected)) {
     const keys = [...new Set([...Object.keys(actual), ...Object.keys(expected)])].sort()
     for (const key of keys) {
+      const p = `${path}/${escapePointer(key)}`
       const hasA = Object.prototype.hasOwnProperty.call(actual, key)
       const hasE = Object.prototype.hasOwnProperty.call(expected, key)
-      if (!hasA) return { path: `${path}/${key}`, expected: sanitizeMismatchValue(expected[key]), actual: '<missing>' }
-      if (!hasE) return { path: `${path}/${key}`, expected: '<missing>', actual: sanitizeMismatchValue(actual[key]) }
-      const diff = firstDifference(actual[key], expected[key], `${path}/${key}`)
+      if (!hasA) return { path: p, expected: sanitizeMismatchValue(expected[key]), actual: '<missing>' }
+      if (!hasE) return { path: p, expected: '<missing>', actual: sanitizeMismatchValue(actual[key]) }
+      const diff = firstDifference(actual[key], expected[key], p)
       if (diff) return diff
     }
     return undefined
@@ -183,6 +258,10 @@ function validateExportSample(operation: string, value: unknown, side: 'actual' 
   if (typeof value.lineCount !== 'number' || !Number.isInteger(value.lineCount) || value.lineCount < 0) {
     return fail(operation, 'InvalidArgument', ctx, { field: `/${side}/lineCount`, detail: 'lineCount must be a non-negative integer' })
   }
+  const computedLines = lineCountOf(value.text)
+  if (value.lineCount !== computedLines) {
+    return fail(operation, 'InvalidArgument', ctx, { field: `/${side}/lineCount`, detail: 'lineCount does not match export text' })
+  }
   if (value.revision !== undefined && (typeof value.revision !== 'number' || !Number.isInteger(value.revision) || value.revision < 0)) {
     return fail(operation, 'InvalidArgument', ctx, { field: `/${side}/revision`, detail: 'revision must be a non-negative integer' })
   }
@@ -206,7 +285,8 @@ function validateExportSample(operation: string, value: unknown, side: 'actual' 
 
 function lineCountOf(text: string): number {
   if (text.length === 0) return 0
-  return text.split('\n').length
+  const parts = text.split('\n')
+  return text.endsWith('\n') ? parts.length - 1 : parts.length
 }
 
 function firstByteDifference(a: Buffer, b: Buffer): number | undefined {
@@ -240,7 +320,6 @@ export function compareExportBytes(actual: unknown, expected: unknown, context: 
       byteLength: aBytes.length
     }
     if (offset !== undefined) result.firstDifferenceOffset = offset
-    void lineCountOf
     return ok(result)
   } catch {
     return fail(operation, 'InternalError', ctx, { detail: 'export comparison failed' })

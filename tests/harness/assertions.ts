@@ -1,7 +1,8 @@
 import {
   FORBIDDEN_LOG_KEYS,
   LOG_SCHEMA,
-  limitValue
+  limitValue,
+  refusalMeta
 } from '../../src/shared/emerald/canonical.js'
 import { ok, type CorrelationContext, type Outcome } from '../../src/shared/emerald/result.js'
 import { isPlainObject } from '../../src/shared/emerald/validate.js'
@@ -164,7 +165,7 @@ export function assertStructuredLog(source: unknown, expectation: unknown, conte
         extraForbidden.add(k)
       }
     }
-    let markers: string[] = []
+    const markers: string[] = []
     if (e.forbidMarkers !== undefined) {
       if (!Array.isArray(e.forbidMarkers) || e.forbidMarkers.length > 100) return fail(operation, 'OversizeInput', ctx, { field: '/forbidMarkers', detail: 'expected bounded marker array' })
       for (let i = 0; i < e.forbidMarkers.length; i += 1) {
@@ -178,91 +179,115 @@ export function assertStructuredLog(source: unknown, expectation: unknown, conte
       if (e.single === true && source.length !== 1) {
         return ok(result([{ check: 'log.single', passed: false, field: 'source', expected: '1 record', actual: String(source.length) }]))
       }
-      records = source
+      if (e.single === true) records = source
+      else records = source
     } else {
       records = [source]
     }
     if (records.length === 0) {
       return ok(result([{ check: 'log.present', passed: false, field: 'source', expected: 'at least one record', actual: 'none' }]))
     }
-    const record = records[0]
-    const checks: AssertionCheck[] = []
-    if (!isPlainObject(record)) {
-      checks.push({ check: 'log.record', passed: false, field: 'record', expected: 'plain object', actual: 'malformed record' })
-      return ok(result(checks))
-    }
-    for (const key of LOG_REQUIRED) {
-      const value = record[key]
-      checks.push({
-        check: `log.required.${key}`,
-        passed: typeof value === 'string' && value.length > 0 && !hasLoneSurrogate(value),
-        field: key,
-        expected: 'non-empty string',
-        actual: typeof value === 'string' ? sanitizeMismatchValue(value, 64) : '<missing>'
-      })
-    }
-    for (const key of Object.keys(record)) {
-      if (!LOG_ALLOWED.has(key)) {
-        checks.push({ check: 'log.schema.unknownKey', passed: false, field: key, expected: 'canonical log key', actual: 'unexpected key' })
-      }
-    }
-    if (typeof record.level === 'string') {
-      checks.push({ check: 'log.level', passed: LOG_LEVELS.has(record.level), field: 'level', expected: 'canonical level', actual: LOG_LEVELS.has(record.level) ? record.level : 'unknown' })
-    }
-    if (e.level !== undefined) {
-      checks.push({ check: 'log.level.expected', passed: record.level === e.level, field: 'level', expected: String(e.level), actual: typeof record.level === 'string' ? record.level : '<missing>' })
-    }
-    for (const key of ['subsystem', 'event', 'operation', 'correlationId', 'requestId', 'subject', 'field'] as const) {
-      if (e[key] === undefined) continue
-      checks.push({
-        check: `log.${key}`,
-        passed: record[key] === e[key],
-        field: key,
-        expected: sanitizeMismatchValue(e[key], 128),
-        actual: record[key] === undefined ? '<missing>' : sanitizeMismatchValue(record[key], 128)
-      })
-    }
-    if (refusalName !== undefined) {
-      checks.push({
-        check: 'log.refusal',
-        passed: record.refusal === refusalName,
-        field: 'refusal',
-        expected: refusalName,
-        actual: typeof record.refusal === 'string' && LOG_ALLOWED.has('refusal') ? sanitizeMismatchValue(record.refusal, 64) : '<missing>'
-      })
-    }
-    const detail = record.detail
-    if (detail !== undefined) {
-      checks.push({
-        check: 'log.detail.bound',
-        passed: typeof detail === 'string' && Array.from(detail).length <= limitValue('MAX_LOG_DETAIL_CHARS'),
-        field: 'detail',
-        expected: `<= ${limitValue('MAX_LOG_DETAIL_CHARS')} chars`,
-        actual: typeof detail === 'string' ? 'bounded' : 'malformed'
-      })
-      if (typeof detail === 'string' && /(?:\bat\s+\S+\s*\([^)]*:\d+:\d+\)|\bstack trace\b)/i.test(detail)) {
-        checks.push({ check: 'log.detail.noStack', passed: false, field: 'detail', expected: 'no stack trace', actual: 'stack-like text present' })
-      }
-    }
     const forbiddenKeys = new Set<string>([...FORBIDDEN_LOG_KEYS, ...extraForbidden])
-    const foundKey = findForbiddenKey(record, forbiddenKeys)
-    checks.push({ check: 'log.forbiddenKeys', passed: foundKey === undefined, field: 'record', expected: 'no forbidden keys', actual: foundKey === undefined ? 'none' : `forbidden key present` })
-    let serialized = ''
-    try {
-      serialized = JSON.stringify(record) ?? ''
-    } catch {
-      serialized = ''
+    const allChecks: AssertionCheck[] = []
+    for (let ri = 0; ri < records.length; ri += 1) {
+      const suffix = records.length > 1 ? `[${ri}]` : ''
+      const checks: AssertionCheck[] = []
+      const record = records[ri]
+      if (!isPlainObject(record)) {
+        allChecks.push({ check: `log.record${suffix}`, passed: false, field: 'record', expected: 'plain object', actual: 'malformed record' })
+        continue
+      }
+      for (const key of LOG_REQUIRED) {
+        const value = record[key]
+        checks.push({
+          check: `log.required.${key}${suffix}`,
+          passed: typeof value === 'string' && value.length > 0 && !hasLoneSurrogate(value),
+          field: key,
+          expected: 'non-empty string',
+          actual: typeof value === 'string' ? sanitizeMismatchValue(value, 64) : '<missing>'
+        })
+      }
+      for (const key of Object.keys(record)) {
+        if (!LOG_ALLOWED.has(key)) {
+          checks.push({ check: `log.schema.unknownKey${suffix}`, passed: false, field: key, expected: 'canonical log key', actual: 'unexpected key' })
+        }
+      }
+      if (typeof record.level === 'string') {
+        checks.push({ check: `log.level${suffix}`, passed: LOG_LEVELS.has(record.level), field: 'level', expected: 'canonical level', actual: LOG_LEVELS.has(record.level) ? record.level : 'unknown' })
+      }
+      if (typeof record.refusal === 'string') {
+        const meta = refusalMeta(record.refusal)
+        checks.push({
+          check: `log.refusal.canonical${suffix}`,
+          passed: Boolean(meta),
+          field: 'refusal',
+          expected: 'canonical refusal name',
+          actual: meta ? record.refusal : 'noncanonical or unknown'
+        })
+        if (meta) {
+          checks.push({
+            check: `log.level.canonical${suffix}`,
+            passed: record.level === meta.logLevel,
+            field: 'level',
+            expected: meta.logLevel,
+            actual: typeof record.level === 'string' ? (LOG_LEVELS.has(record.level) ? record.level : 'unknown') : '<missing>'
+          })
+        }
+      }
+      if (e.level !== undefined) {
+        checks.push({ check: `log.level.expected${suffix}`, passed: record.level === e.level, field: 'level', expected: String(e.level), actual: typeof record.level === 'string' ? record.level : '<missing>' })
+      }
+      for (const key of ['subsystem', 'event', 'operation', 'correlationId', 'requestId', 'subject', 'field'] as const) {
+        if (e[key] === undefined) continue
+        checks.push({
+          check: `log.${key}${suffix}`,
+          passed: record[key] === e[key],
+          field: key,
+          expected: sanitizeMismatchValue(e[key], 128),
+          actual: record[key] === undefined ? '<missing>' : sanitizeMismatchValue(record[key], 128)
+        })
+      }
+      if (refusalName !== undefined) {
+        checks.push({
+          check: `log.refusal${suffix}`,
+          passed: record.refusal === refusalName,
+          field: 'refusal',
+          expected: refusalName,
+          actual: typeof record.refusal === 'string' ? sanitizeMismatchValue(record.refusal, 64) : '<missing>'
+        })
+      }
+      const detail = record.detail
+      if (detail !== undefined) {
+        checks.push({
+          check: `log.detail.bound${suffix}`,
+          passed: typeof detail === 'string' && Array.from(detail).length <= limitValue('MAX_LOG_DETAIL_CHARS'),
+          field: 'detail',
+          expected: `<= ${limitValue('MAX_LOG_DETAIL_CHARS')} chars`,
+          actual: typeof detail === 'string' ? 'bounded' : 'malformed'
+        })
+        if (typeof detail === 'string' && /(?:\bat\s+\S+\s*\([^)]*:\d+:\d+\)|\bstack trace\b)/i.test(detail)) {
+          checks.push({ check: `log.detail.noStack${suffix}`, passed: false, field: 'detail', expected: 'no stack trace', actual: 'stack-like text present' })
+        }
+        if (typeof detail === 'string' && /(?:^|[\s"'(])(?:\/(?:home|tmp|var|etc|Users|root)\/|[A-Za-z]:[\\/]|file:\/\/)/.test(detail)) {
+          checks.push({ check: `log.detail.noRawPath${suffix}`, passed: false, field: 'detail', expected: 'no raw host path', actual: 'raw host path present' })
+        }
+      }
+      const foundKey = findForbiddenKey(record, forbiddenKeys)
+      checks.push({ check: `log.forbiddenKeys${suffix}`, passed: foundKey === undefined, field: 'record', expected: 'no forbidden keys', actual: foundKey === undefined ? 'none' : 'forbidden key present' })
+      let serialized = ''
+      try { serialized = JSON.stringify(record) ?? '' } catch { serialized = '' }
+      for (let i = 0; i < markers.length; i += 1) {
+        checks.push({
+          check: `log.marker.absent.${i}${suffix}`,
+          passed: !serialized.includes(markers[i]!),
+          field: 'detail',
+          expected: `marker#${i} absent`,
+          actual: serialized.includes(markers[i]!) ? `marker#${i} present` : 'absent'
+        })
+      }
+      allChecks.push(...checks)
     }
-    for (let i = 0; i < markers.length; i += 1) {
-      checks.push({
-        check: `log.marker.absent.${i}`,
-        passed: !serialized.includes(markers[i]!),
-        field: 'detail',
-        expected: `marker#${i} absent`,
-        actual: serialized.includes(markers[i]!) ? `marker#${i} present` : 'absent'
-      })
-    }
-    return ok(result(checks))
+    return ok(result(allChecks))
   } catch {
     return fail(operation, 'InternalError', ctx, { detail: 'log assertion failed' })
   }
@@ -297,6 +322,9 @@ export function assertRedaction(target: unknown, markers: unknown, context: Harn
     try {
       const clean = JSON.stringify(target, (_key, value) => typeof value === 'bigint' ? value.toString() : value)
       if (typeof clean !== 'string') return fail(operation, 'InvalidArgument', ctx, { field: '/target', detail: 'target is not serializable' })
+      if (Buffer.byteLength(clean, 'utf8') > limitValue('MAX_TOOL_ARG_BYTES')) {
+        return fail(operation, 'OversizeInput', ctx, { field: '/target', subject: 'MAX_TOOL_ARG_BYTES', detail: 'target exceeds MAX_TOOL_ARG_BYTES' })
+      }
       serialized = clean
     } catch {
       return fail(operation, 'InvalidArgument', ctx, { field: '/target', detail: 'target is not serializable' })
@@ -312,6 +340,12 @@ export function assertRedaction(target: unknown, markers: unknown, context: Harn
         actual: present ? `marker#${i} present` : 'absent'
       })
     }
+    const forbiddenKey = findForbiddenKey(target, FORBIDDEN_LOG_KEYS)
+    checks.push({ check: 'redaction.forbiddenKeys', passed: forbiddenKey === undefined, field: 'target', expected: 'no forbidden keys', actual: forbiddenKey === undefined ? 'none' : 'forbidden key present' })
+    const hostPathPattern = /(?:^|[\s"'(])(?:\/(?:home|tmp|var|etc|Users|root)\/|[A-Za-z]:[\\/]|file:\/\/)/
+    checks.push({ check: 'redaction.rawHostPath', passed: !hostPathPattern.test(serialized), field: 'target', expected: 'no raw host path', actual: hostPathPattern.test(serialized) ? 'raw host path present' : 'absent' })
+    const stackPattern = /(?:\bat\s+\S+\s*\([^)]*:\d+:\d+\)|\bstack trace\b)/i
+    checks.push({ check: 'redaction.stackTrace', passed: !stackPattern.test(serialized), field: 'target', expected: 'no stack trace', actual: stackPattern.test(serialized) ? 'stack-like text present' : 'absent' })
     return ok(result(checks))
   } catch {
     return fail(operation, 'InternalError', ctx, { detail: 'redaction assertion failed' })
