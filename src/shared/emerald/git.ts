@@ -123,6 +123,8 @@ export interface GitPort {
   listFiles(input: GitListFilesInput): Promise<Outcome<GitListFilesResult>>
   readFile(input: GitReadFileInput): Promise<Outcome<GitReadFileResult>>
   writeFile(input: GitWriteFileInput): Promise<Outcome<GitWriteFileResult>>
+  /** Unfiltered worktree dirty-state capability required by checkout preconditions. */
+  hasDirtyWorktree(input: GitOpInput): Promise<Outcome<boolean>>
 }
 
 export type GitSyncConflictKind =

@@ -1,0 +1,347 @@
+{
+  "schema": "emerald-module-manifest/1",
+  "name": "emerald-git",
+  "appNamespace": "emerald",
+  "tools": [
+    {
+      "internalName": "module:emerald-git.emerald.git.status",
+      "tool": "emerald.git.status",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-status",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-git.emerald.git.diff",
+      "tool": "emerald.git.diff",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-diff",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-git.emerald.git.log",
+      "tool": "emerald.git.log",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-log",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-git.emerald.git.branches",
+      "tool": "emerald.git.branches",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-branches",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-git.emerald.git.stage",
+      "tool": "emerald.git.stage",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-stage",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-git.emerald.git.unstage",
+      "tool": "emerald.git.unstage",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-unstage",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-git.emerald.git.commit",
+      "tool": "emerald.git.commit",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-commit",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-git.emerald.git.checkout",
+      "tool": "emerald.git.checkout",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-checkout",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-git.emerald.git.export_preview",
+      "tool": "emerald.git.export_preview",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-export-preview",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-git.emerald.git.export_apply",
+      "tool": "emerald.git.export_apply",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-export-apply",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-git.emerald.git.import_preview",
+      "tool": "emerald.git.import_preview",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-import-preview",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-git.emerald.git.import_apply",
+      "tool": "emerald.git.import_apply",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-import-apply",
+      "minAiTier": null,
+      "reviewGated": true
+    }
+  ],
+  "publicTools": [
+    {
+      "tool": "emerald.git.status",
+      "name": "emerald.git.status",
+      "action": "git-status"
+    },
+    {
+      "tool": "emerald.git.diff",
+      "name": "emerald.git.diff",
+      "action": "git-diff"
+    },
+    {
+      "tool": "emerald.git.log",
+      "name": "emerald.git.log",
+      "action": "git-log"
+    },
+    {
+      "tool": "emerald.git.branches",
+      "name": "emerald.git.branches",
+      "action": "git-branches"
+    },
+    {
+      "tool": "emerald.git.stage",
+      "name": "emerald.git.stage",
+      "action": "git-stage"
+    },
+    {
+      "tool": "emerald.git.unstage",
+      "name": "emerald.git.unstage",
+      "action": "git-unstage"
+    },
+    {
+      "tool": "emerald.git.commit",
+      "name": "emerald.git.commit",
+      "action": "git-commit"
+    },
+    {
+      "tool": "emerald.git.checkout",
+      "name": "emerald.git.checkout",
+      "action": "git-checkout"
+    },
+    {
+      "tool": "emerald.git.export_preview",
+      "name": "emerald.git.export_preview",
+      "action": "git-export-preview"
+    },
+    {
+      "tool": "emerald.git.export_apply",
+      "name": "emerald.git.export_apply",
+      "action": "git-export-apply"
+    },
+    {
+      "tool": "emerald.git.import_preview",
+      "name": "emerald.git.import_preview",
+      "action": "git-import-preview"
+    },
+    {
+      "tool": "emerald.git.import_apply",
+      "name": "emerald.git.import_apply",
+      "action": "git-import-apply"
+    }
+  ],
+  "groups": [
+    {
+      "id": "emerald-git",
+      "label": "Emerald Git",
+      "tools": [
+        "emerald.git.status",
+        "emerald.git.diff",
+        "emerald.git.log",
+        "emerald.git.branches",
+        "emerald.git.stage",
+        "emerald.git.unstage",
+        "emerald.git.commit",
+        "emerald.git.checkout",
+        "emerald.git.export_preview",
+        "emerald.git.export_apply",
+        "emerald.git.import_preview",
+        "emerald.git.import_apply"
+      ]
+    }
+  ],
+  "panes": [
+    {
+      "id": "pane-emerald-git",
+      "zone": "right",
+      "title": "Git",
+      "bodyId": "emerald-git-panel"
+    }
+  ],
+  "settings": [
+    {
+      "id": "git-profiles",
+      "label": "Git Profiles"
+    }
+  ],
+  "services": [
+    {
+      "name": "gnosis",
+      "endpoint": "http://127.0.0.1:3789",
+      "methods": [
+        "POST"
+      ],
+      "auth": "host-capability",
+      "capability": {
+        "audience": "emerald-gnosis",
+        "scope": "emerald-store:gnosis",
+        "keyIdRef": "ring-1"
+      }
+    }
+  ],
+  "requests": [
+    "emerald.git.status",
+    "emerald.git.diff",
+    "emerald.git.log",
+    "emerald.git.branches",
+    "emerald.git.stage",
+    "emerald.git.unstage",
+    "emerald.git.commit",
+    "emerald.git.checkout",
+    "emerald.git.export_preview",
+    "emerald.git.export_apply",
+    "emerald.git.import_preview",
+    "emerald.git.import_apply"
+  ],
+  "events": {
+    "subscribe": [
+      "emerald.review.stageReply"
+    ],
+    "publish": [
+      "emerald.review.stageRequest",
+      "emerald.git.changed"
+    ]
+  },
+  "toolCatalog": [
+    {
+      "name": "emerald.git.status",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-status",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.diff",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-diff",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.log",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-log",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.branches",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-branches",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.stage",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-stage",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.unstage",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-unstage",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.commit",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-commit",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.checkout",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-checkout",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.export_preview",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-export-preview",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.export_apply",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-export-apply",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.import_preview",
+      "group": "emerald-git",
+      "mutates": false,
+      "uiAction": "git-import-preview",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.git.import_apply",
+      "group": "emerald-git",
+      "mutates": true,
+      "uiAction": "git-import-apply",
+      "minAiTier": null,
+      "reviewGated": true
+    }
+  ]
+}

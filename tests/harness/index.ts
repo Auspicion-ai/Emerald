@@ -11,3 +11,4 @@ export type { PlaywrightPreflight, PlaywrightSessionReport, CanonicalSelector, P
 export * from './parity.js'
 export * from './release-gate.js'
 export * from './bridge-auth.js'
+export * from './git-fakes.js'

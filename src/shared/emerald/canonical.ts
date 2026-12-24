@@ -62,6 +62,7 @@ export type SubsystemName =
   | 'gnosis-store'
   | 'code-graph'
   | 'editor-ui'
+  | 'git-management'
   | 'refactor-cascade'
   | 'ai-tooling'
   | 'test-instrumentation'
@@ -127,7 +128,7 @@ export function isRefusalName(value: unknown): value is RefusalName {
 export function isSubsystemName(value: unknown): value is SubsystemName {
   return (
     typeof value === 'string' &&
-    ['shared-contracts', 'gnosis-store', 'code-graph', 'editor-ui', 'refactor-cascade',
+    ['shared-contracts', 'gnosis-store', 'code-graph', 'editor-ui', 'git-management', 'refactor-cascade',
       'ai-tooling', 'test-instrumentation', 'mcp-contract', 'oracle-harness', 'foundation']
       .includes(value)
   )

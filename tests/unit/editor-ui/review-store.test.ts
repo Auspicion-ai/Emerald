@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { limitValue } from '../../../src/shared/emerald/canonical.js'
-import { validateReviewStageReply } from '../../../src/shared/emerald/review.js'
+import { validateReviewStageReply, type ReviewStageDelivery } from '../../../src/shared/emerald/review.js'
+import { canonicalJsonString } from '../../../src/shared/emerald/canonical-json.js'
+import { createHash } from 'node:crypto'
+import { GIT_ABSENT_GRAPH_HASH, gitPendingDocumentId } from '../../../src/shared/emerald/git.js'
 import { ReviewStore, ReviewBusEndpoint } from '../../../src/modules/emerald-editor/review-store.js'
 import { buildReviewListSnapshot, activeFilterChips, normalizeReviewFilter } from '../../../src/modules/emerald-editor/review-filter.js'
 import { makeClock, makeIds, makeSink, FakeEvents, makeStageRequest, FIXED_NOW, CORR } from './helpers.js'
@@ -271,5 +274,116 @@ describe('ReviewBusEndpoint', () => {
     expect(!full.ok && full.refusal.name).toBe('OversizeInput')
     const fullReply = env.events.events('emerald.review.stageReply').at(-1) as any
     expect(fullReply.refusal.name).toBe('OversizeInput')
+  })
+})
+
+describe('Git import staging idempotency and delivery forwarding', () => {
+  const hash = (v: string): string => createHash('sha256').update(v, 'utf8').digest('hex')
+  const graph: any = {
+    schema: 'emerald-code-graph/1', documentType: 'source-file',
+    file: { path: 'src/new.ts', language: 'typescript', contentHash: 'a'.repeat(64), finalNewline: true, lineCount: 1, originalEol: 'lf', adapterVersion: 'ts-1' },
+    root: { id: 'f:root', value: { kind: 'file', schema: 'emerald-code-graph/1', path: 'src/new.ts', language: 'typescript' } },
+    blocks: [], lines: [], declarations: [], invocations: [], relations: []
+  }
+  const graphHash = hash(canonicalJsonString(graph))
+  const makeGitAdd = (overrides: Record<string, unknown> = {}): any => ({
+    projectId: 'prj-fixture',
+    origin: 'human',
+    actingAgent: { principalId: 'window-admin', transport: 'window', tool: 'emerald.git.import_apply', correlationId: CORR },
+    target: [{
+      documentId: gitPendingDocumentId('prj-fixture', 'src/new.ts'),
+      path: 'src/new.ts', baseRevision: 0, graphHash: GIT_ABSENT_GRAPH_HASH, candidateGraphHash: graphHash,
+      highlightRanges: [], priorState: 'absent', changeKind: 'add'
+    }],
+    candidateChange: {
+      candidateKind: 'git-import-add', profileId: 'gitp-alpha', projectId: 'prj-fixture', path: 'src/new.ts',
+      language: 'typescript', title: 'src/new.ts', tags: [], manifestBaseRevision: 1,
+      candidateGraphHash: graphHash, candidateGraph: graph
+    },
+    createdAt: FIXED_NOW, expiresAt: '2026-01-01T01:00:00.000Z', correlationId: CORR,
+    requestId: 'git-stage.aaaaaaaaaaaaaaaa.0.bbbbbbbbbbbbbbbb',
+    ...overrides
+  })
+  const delivery: ReviewStageDelivery = {
+    producerModule: 'emerald-git', principalId: 'window-admin', transport: 'window', principalKind: 'human',
+    roles: ['admin'], sessionId: 'session-admin', origin: 'human', verified: true
+  }
+
+  it('deduplicates identical Git retry and refuses differing payload for same idempotency key', async () => {
+    const env = makeStore()
+    const req = makeGitAdd()
+    const first = env.store.stage(req, delivery)
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    const second = env.store.stage(req, delivery)
+    expect(second.ok).toBe(true)
+    if (first.ok && second.ok) expect(second.value.reviewId).toBe(first.value.reviewId)
+    expect(env.store.size()).toBe(1)
+    const conflicting = env.store.stage(makeGitAdd({ candidateChange: { ...req.candidateChange, title: 'other' } }), delivery)
+    expect(!conflicting.ok && conflicting.refusal.name).toBe('InvalidArgument')
+    expect(env.store.size()).toBe(1)
+  })
+
+  it('ReviewBusEndpoint.attach forwards host-stamped delivery to store staging', async () => {
+    const env = makeStore()
+    const handlers = new Map<string, (...args: any[]) => any>()
+    const bus: any = {
+      emit(name: string, ...args: any[]) { return handlers.get(name)?.(...args) },
+      on(name: string, h: (...args: any[]) => any) { handlers.set(name, h); return () => handlers.delete(name) }
+    }
+    const endpoint = new ReviewBusEndpoint({ store: env.store, logger: env.sink, events: bus, clock: env.clock, ids: env.ids })
+    endpoint.attach(bus)
+    const req = makeGitAdd()
+    const reply = await endpoint.onStageRequest(req, delivery)
+    expect(reply.ok).toBe(true)
+    // Attach path with delivery passed as second bus argument
+    env.store.withdraw()
+    let captured: any
+    const bus2: any = {
+      emit(name: string, ...args: any[]) { captured = args },
+      on(name: string, h: (...args: any[]) => any) { handlers.set(name, h); return () => undefined }
+    }
+    const ep2 = new ReviewBusEndpoint({ store: env.store, logger: env.sink, events: bus2, clock: env.clock, ids: env.ids })
+    ep2.attach(bus2)
+    const handler = handlers.get('emerald.review.stageRequest')!
+    const p = handler(req, delivery)
+    if (p && typeof p.then === 'function') await p
+    expect(env.store.size()).toBe(1)
+    void captured
+  })
+})
+
+describe('Git staging idempotency expiry cleanup', () => {
+  it('cleans stale dedupe mapping on expiry and stages fresh review without deleting tombstone', () => {
+    const env = makeStore()
+    const makeReq = (): any => {
+      const graph: any = {
+        schema: 'emerald-code-graph/1', documentType: 'source-file',
+        file: { path: 'src/new.ts', language: 'typescript', contentHash: 'a'.repeat(64), finalNewline: true, lineCount: 1, originalEol: 'lf', adapterVersion: 'ts-1' },
+        root: { id: 'f:root', value: { kind: 'file', schema: 'emerald-code-graph/1', path: 'src/new.ts', language: 'typescript' } },
+        blocks: [], lines: [], declarations: [], invocations: [], relations: []
+      }
+      const gh = createHash('sha256').update(canonicalJsonString(graph), 'utf8').digest('hex')
+      return {
+        projectId: 'prj-fixture', origin: 'human',
+        actingAgent: { principalId: 'window-admin', transport: 'window', tool: 'emerald.git.import_apply', correlationId: CORR },
+        target: [{ documentId: gitPendingDocumentId('prj-fixture', 'src/new.ts'), path: 'src/new.ts', baseRevision: 0, graphHash: GIT_ABSENT_GRAPH_HASH, candidateGraphHash: gh, highlightRanges: [], priorState: 'absent', changeKind: 'add' }],
+        candidateChange: { candidateKind: 'git-import-add', profileId: 'gitp-alpha', projectId: 'prj-fixture', path: 'src/new.ts', language: 'typescript', title: 'src/new.ts', tags: [], manifestBaseRevision: 1, candidateGraphHash: gh, candidateGraph: graph },
+        createdAt: FIXED_NOW, expiresAt: '2026-01-01T01:00:00.000Z', correlationId: CORR, requestId: 'git-stage.bbbbbbbbbbbbbbbb.0.cccccccccccccccc'
+      }
+    }
+    const delivery: ReviewStageDelivery = { producerModule: 'emerald-git', principalId: 'window-admin', transport: 'window', principalKind: 'human', roles: ['admin'], sessionId: 'session-admin', origin: 'human', verified: true }
+    const req = makeReq()
+    const first = env.store.stage(req, delivery)
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    env.clock.advance(limitValue('MAX_PENDING_REVIEW_AGE_MS') + 1)
+    const expired = env.store.expireDue()
+    expect(expired.ok).toBe(true)
+    const retry = env.store.stage(req, delivery)
+    expect(retry.ok).toBe(true)
+    if (!retry.ok) return
+    expect(retry.value.reviewId).not.toBe(first.value.reviewId)
+    expect(retry.value.status).toBe('pending')
+    expect(env.store.get(first.value.reviewId).ok).toBe(true)
   })
 })

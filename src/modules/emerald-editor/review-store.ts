@@ -122,6 +122,7 @@ export class ReviewStore {
   private readonly deps: ReviewStoreDeps
   private readonly records = new Map<string, PendingReview>()
   private readonly deliveries = new Map<string, ReviewStageDelivery>()
+  private readonly stageDedupe = new Map<string, { readonly payloadHash: string; readonly reviewId: string }>()
 
   constructor(deps: ReviewStoreDeps) {
     this.deps = deps
@@ -129,6 +130,19 @@ export class ReviewStore {
 
   private context(correlationId = 'review-store'): CorrelationContext {
     return { correlationId }
+  }
+
+  private deleteRecord(reviewId: string): void {
+    this.records.delete(reviewId)
+    this.deliveries.delete(reviewId)
+    for (const [k, v] of this.stageDedupe) if (v.reviewId === reviewId) this.stageDedupe.delete(k)
+  }
+
+  private cleanupStageDedupe(): void {
+    for (const [k, v] of this.stageDedupe) {
+      const r = this.records.get(v.reviewId)
+      if (!r || r.status !== 'pending') this.stageDedupe.delete(k)
+    }
   }
 
   private emitLifecycle(name: string, payload: unknown): void {
@@ -349,6 +363,24 @@ export class ReviewStore {
       if (candidateSize > limit(this.deps, 'MAX_GRAPH_PAYLOAD_BYTES')) {
         return refuse('OversizeInput', ctx, { subject: 'review-store', field: '/candidateChange', detail: 'candidate payload exceeds MAX_GRAPH_PAYLOAD_BYTES' })
       }
+      // Idempotent staging keyed by (tool, correlationId, requestId, canonical payload hash):
+      // identical retry returns the prior staged review; differing payload is refused with zero staging.
+      if (explicitGit && req.requestId !== undefined) {
+        let payloadHash: string
+        try { payloadHash = createHash('sha256').update(canonicalJsonString(req), 'utf8').digest('hex') } catch {
+          return refuse('InvalidArgument', ctx, { field: '/', detail: 'stage request is not canonical JSON' })
+        }
+        const dedupeKey = `${tool}|${req.correlationId}|${req.requestId}`
+        const prior = this.stageDedupe.get(dedupeKey)
+        if (prior) {
+          if (prior.payloadHash !== payloadHash) {
+            return refuse('InvalidArgument', ctx, { subject: req.requestId, field: '/requestId', detail: 'idempotency key reused with differing canonical payload' })
+          }
+          const priorReview = this.records.get(prior.reviewId)
+          if (priorReview && priorReview.status === 'pending') return ok(priorReview)
+          this.stageDedupe.delete(dedupeKey)
+        }
+      }
       // The store mints createdAt/expiresAt from the trusted clock; caller timestamps are never lifecycle authority.
       const nowMs = Date.parse(this.safeNow())
       if (!Number.isFinite(nowMs)) return refuse('InvalidState', ctx, { subject: 'review-store', field: '/expiresAt', detail: 'clock unavailable' })
@@ -364,7 +396,7 @@ export class ReviewStore {
           .sort((a, b) => compareStrings(a.createdAt, b.createdAt) || compareStrings(a.reviewId, b.reviewId))
         while (stale.length > 0 && this.records.size >= maxPending) {
           const victim = stale.shift()!
-          this.records.delete(victim.reviewId)
+          this.deleteRecord(victim.reviewId)
         }
       }
       removeOldestStale()
@@ -401,6 +433,12 @@ export class ReviewStore {
       }
       this.records.set(review.reviewId, review)
       if (verifiedDelivery !== undefined) this.deliveries.set(review.reviewId, verifiedDelivery)
+      if (explicitGit && req.requestId !== undefined) {
+        try {
+          const payloadHash = createHash('sha256').update(canonicalJsonString(req), 'utf8').digest('hex')
+          this.stageDedupe.set(`${tool}|${req.correlationId}|${req.requestId}`, { payloadHash, reviewId: review.reviewId })
+        } catch { /* canonical hash already validated above */ }
+      }
       this.emitLifecycle('emerald.review.staged', this.stageMetadata(review))
       return ok(review)
     } catch {
@@ -482,6 +520,7 @@ export class ReviewStore {
     }
     let retainedTombstones = 0
     for (const r of this.records.values()) if (r.status === 'stale') retainedTombstones += 1
+    this.cleanupStageDedupe()
     return ok({ transitioned, clearedCandidates, retainedTombstones })
   }
 
@@ -491,7 +530,7 @@ export class ReviewStore {
       .sort((a, b) => compareStrings(a.createdAt, b.createdAt) || compareStrings(a.reviewId, b.reviewId))
     const pruned: string[] = []
     for (const review of stale) {
-      this.records.delete(review.reviewId)
+      this.deleteRecord(review.reviewId)
       pruned.push(review.reviewId)
     }
     return ok({ pruned })
@@ -534,13 +573,13 @@ export class ReviewStore {
   }
 
   remove(reviewId: string): void {
-    this.records.delete(reviewId)
-    this.deliveries.delete(reviewId)
+    this.deleteRecord(reviewId)
   }
 
   withdraw(): void {
     this.records.clear()
     this.deliveries.clear()
+    this.stageDedupe.clear()
   }
 }
 
@@ -562,7 +601,7 @@ export class ReviewBusEndpoint {
   }
 
   attach(events: EventBus = this.deps.events): void {
-    this.unsubscribe = subscribeEvent(events, 'emerald.review.stageRequest', (payload) => this.onStageRequest(payload))
+    this.unsubscribe = subscribeEvent(events, 'emerald.review.stageRequest', (payload: unknown, delivery?: unknown) => this.onStageRequest(payload, delivery))
   }
 
   detach(): void {

@@ -48,7 +48,8 @@ export interface GitProfileLoader { // trusted operator snapshot loader seam (ca
 // ResolvedGitProfile above is adapter-internal conversion from the shared map keyed by profileId only.
 
 // GitPort canonical operations are shared-contracts types verbatim; GM implements GitPort:
-// status/diff/log/branches/stage/unstage/commit/checkout/listFiles/readFile/writeFile.
+// status/diff/log/branches/stage/unstage/commit/checkout/listFiles/readFile/writeFile
+// plus required unfiltered dirty-worktree capability hasDirtyWorktree(input): Promise<Outcome<boolean>>.
 // Each method returns Promise<Outcome<shared result>>, takes the shared request shape
 // (including profileId/guard), and resolves profile + roots through injected
 // GitProfileCatalog/GitProfileRootResolver internally. No preview-sync operation is added.
