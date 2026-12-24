@@ -7,7 +7,7 @@ import { isPlainObject, validateId, validateProjectPath } from '../shared/emeral
 import { decodeGnosisGraph, encodeGnosisGraph } from '../code-graph/gnosis-codec.js'
 import { validateGraph } from '../code-graph/validate.js'
 import { projectFencedRead, validateFencedSectionEdit } from '../code-graph/fence.js'
-import { evaluateAgentFenceDerivedScope, evaluateAgentFenceFileScope, inactiveAgentFenceContext, resolveAgentFenceContext, type AgentFenceContext, type AgentFencePolicySnapshot } from '../shared/emerald/agent-fence.js'
+import { evaluateAgentFenceDerivedScope, evaluateAgentFenceFileScope, evaluateAgentFenceWholeProjectRead, inactiveAgentFenceContext, resolveAgentFenceContext, type AgentFenceContext, type AgentFencePolicySnapshot } from '../shared/emerald/agent-fence.js'
 import type { SourceFileGraph } from '../code-graph/schema.js'
 import { BridgeAuthState, type BridgeAuthOptions, type ControlConnection, type ModuleAuthContext } from './auth.js'
 import { fromEngineGraph, toEngineGraph, type EngineChangeBatch, type EngineDocument, type EngineFactView, type EngineGraph, type GnosisEngine } from './engine.js'
@@ -84,7 +84,7 @@ const ROUTE_OPERATION: Record<BridgeRoute, string> = {
   '/emerald-store/derived-documents/read': 'readDerivedDocuments'
 }
 
-const RESERVED_TAGS = ['emerald', 'emerald:doc:', 'emerald:project:', 'emerald:path:', 'emerald:nonce:']
+const RESERVED_TAGS = ['emerald', 'emerald:doc:', 'emerald:project:', 'emerald:path:', 'emerald:nonce:', 'emerald:scope:']
 const FORBIDDEN_BODY_KEYS = new Set([
   'caller', 'actor', 'authorship', 'principal', 'authority', 'role', 'roles', 'origin', 'actingAgent',
   'action', 'comment', 'filter', 'reviewRequired', 'previewToken', 'requestId', 'correlationId',
@@ -1850,11 +1850,6 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
   async function routeWriteDerived(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
     const writeDerivedFence = bridgeFence(ctx)
     if (!writeDerivedFence.ok) return writeDerivedFence
-    if (writeDerivedFence.value.active) {
-      const allowed = evaluateAgentFenceDerivedScope(writeDerivedFence.value, { kind: 'derived-document', access: 'write', documentType: 'test-run' }, cleanCtx(ctx))
-      if (!allowed.ok) return allowed as Outcome<never>
-      if (!allowed.value.allowed) return refuse('AgentFenceDenied', ctx, { field: 'derived', detail: 'fenced derived write denied' })
-    }
     const c = closed(body, ['wikiId', 'documentType', 'title', 'tags', 'payload'], ['wikiId', 'documentType', 'title', 'tags', 'payload'], ctx)
     if (!c.ok) return c
     if (typeof body.wikiId !== 'string' || body.wikiId.length === 0 || body.documentType !== 'test-run' || typeof body.title !== 'string' || typeof body.payload !== 'string') {
@@ -1870,6 +1865,18 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     const manifest = await manifestForWiki(body.wikiId, ctx)
     if (!manifest.ok) return manifest
     const pid = manifest.value.manifest.projectId
+    let derivedScopeTag: string | undefined
+    if (writeDerivedFence.value.active) {
+      const payloadObj = parsedPayload.value as { profileId?: unknown }
+      const profileId = typeof payloadObj.profileId === 'string' ? payloadObj.profileId : undefined
+      const allowed = evaluateAgentFenceDerivedScope(writeDerivedFence.value, { kind: 'derived-document', access: 'write', documentType: 'test-run', ...(profileId ? { profileId } : {}) }, cleanCtx(ctx))
+      if (!allowed.ok) return allowed as Outcome<never>
+      if (!allowed.value.allowed) return refuse('AgentFenceDenied', ctx, { field: 'derived', detail: 'fenced derived write denied' })
+      const whole = evaluateAgentFenceWholeProjectRead(writeDerivedFence.value, pid, cleanCtx(ctx))
+      if (!whole.ok) return whole as Outcome<never>
+      if (!whole.value.allowed) return refuse('AgentFenceDenied', ctx, { field: 'derived', detail: 'fenced test-run requires whole-project read scope' })
+      derivedScopeTag = `emerald:scope:${writeDerivedFence.value.fenceDigest ?? 'none'}`
+    }
     return await locks.with(pid, async () => {
       const payloadText = body.payload as string
       const titleText = body.title as string
@@ -1879,7 +1886,7 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
       const projectTag = `emerald:project:${pid}`
       const nonce = randomBytes(8).toString('hex')
       const nonceTag = `emerald:nonce:${nonce}`
-      const docTags = ['emerald', projectTag, DERIVED_TAG, nonceTag, ...tags.value]
+      const docTags = ['emerald', projectTag, DERIVED_TAG, nonceTag, ...(derivedScopeTag ? [derivedScopeTag] : []), ...tags.value]
       const created = await opts.engine.createDocument({ wikiId: body.wikiId as string, title: body.title as string, tags: docTags, ...prov(ctx) }, ctx)
       let doc: EngineDocument
       let reconciled = false
@@ -1940,11 +1947,6 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
   async function routeReadDerived(body: Record<string, unknown>, ctx: ModuleAuthContext): Promise<Outcome<unknown>> {
     const readDerivedFence = bridgeFence(ctx)
     if (!readDerivedFence.ok) return readDerivedFence
-    if (readDerivedFence.value.active) {
-      const allowed = evaluateAgentFenceDerivedScope(readDerivedFence.value, { kind: 'derived-document', access: 'read', documentType: 'test-run' }, cleanCtx(ctx))
-      if (!allowed.ok) return allowed as Outcome<never>
-      if (!allowed.value.allowed) return refuse('AgentFenceDenied', ctx, { field: 'derived', detail: 'fenced derived read denied' })
-    }
     const c = closed(body, ['wikiId', 'documentType', 'tags', 'limit', 'offset'], ['wikiId', 'documentType'], ctx)
     if (!c.ok) return c
     if (typeof body.wikiId !== 'string' || body.wikiId.length === 0 || body.documentType !== 'test-run') return refuse('InvalidArgument', ctx, { field: 'body' })
@@ -1966,9 +1968,21 @@ export function createGnosisBridge(opts: GnosisBridgeOptions): BridgeHandle {
     const manifest = await manifestForWiki(body.wikiId, ctx)
     if (!manifest.ok) return manifest
     const projectTag = `emerald:project:${manifest.value.manifest.projectId}`
+    let requiredScopeTag: string | undefined
+    if (readDerivedFence.value.active) {
+      const profileTag = filterTags.find((t) => t.startsWith('profile:'))
+      const profileId = profileTag ? profileTag.slice('profile:'.length) : undefined
+      const allowed = evaluateAgentFenceDerivedScope(readDerivedFence.value, { kind: 'derived-document', access: 'read', documentType: 'test-run', ...(profileId ? { profileId } : {}) }, cleanCtx(ctx))
+      if (!allowed.ok) return allowed as Outcome<never>
+      if (!allowed.value.allowed) return refuse('AgentFenceDenied', ctx, { field: 'derived', detail: 'fenced derived read denied' })
+      const whole = evaluateAgentFenceWholeProjectRead(readDerivedFence.value, manifest.value.manifest.projectId, cleanCtx(ctx))
+      if (!whole.ok) return whole as Outcome<never>
+      if (!whole.value.allowed) return refuse('AgentFenceDenied', ctx, { field: 'derived', detail: 'fenced test-run requires whole-project read scope' })
+      requiredScopeTag = `emerald:scope:${readDerivedFence.value.fenceDigest ?? 'none'}`
+    }
     const listed = await listAllDocuments({ wikiId: body.wikiId, tags: [projectTag, DERIVED_TAG, ...filterTags] }, ctx)
     if (!listed.ok) return listed
-    const docs = listed.value.filter((d) => d.tags.includes(projectTag) && d.tags.includes(DERIVED_TAG) && filterTags.every((t) => d.tags.includes(t)))
+    const docs = listed.value.filter((d) => d.tags.includes(projectTag) && d.tags.includes(DERIVED_TAG) && filterTags.every((t) => d.tags.includes(t)) && (requiredScopeTag === undefined || d.tags.includes(requiredScopeTag)))
     docs.sort((a, b) => {
       const ta = a.updatedAt ?? ''
       const tb = b.updatedAt ?? ''

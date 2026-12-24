@@ -38,7 +38,7 @@
 
 - Live Electron/Playwright fence session PWS-16 remains parked/partial under FR-FOUNDATION-03; no app-green claim.
 - Operator settings UI for `agentFencePolicy` remains a composition/foundation-settings surface; a bounded non-symlink file loader (`readAgentFencePolicyFile`) and dynamic `fencePolicyProvider` seams are implemented for gate/bridge composition.
-- Full fenced test-run scope metadata/read projection remains deferred; baseline default-denies fenced test tools.
+- Fenced test-run scope metadata is now implemented as a follow-up: explicit derived-document `test-run` read/write allow with `profileIds` and whole-project read coverage; bridge binds `emerald:scope:<fenceDigest>` on derived writes and filters derived reads before pagination. Other fenced test calls remain default-denied.
 - Closed scoped request adapter (`validateAgentScopedToolRequest`/`invokeAgentScopedTool`) is implemented for internal tool/event wrappers; external Runestone MCP transport wrapper wiring remains a host integration follow-up.
 - Some test-case prose still lists alternate refusal names; canonical mapping is authoritative and implementation returns exact names.
 

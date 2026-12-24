@@ -1334,14 +1334,14 @@
     ],
     "policySchema": {
       "snapshot": "{schema:'emerald-agent-fence/1', requireFenceForAgents:boolean, policies:AgentFencePolicy[], policyDigest:string(64 hex), approvedBy:string, approvedAt:ISO-8601} closed object",
-      "policy": "{policyId, policyVersion, scopeKind:'blanket'|'principal', match:{principalIds?, modules?, transports?}, defaultAction:'deny', files:[{projectId, paths?, pathPrefixes?, excludePaths?, read, write}], derived?:[{kind:'fact'|'derived-document', read:'allow'|'deny', write:'allow'|'deny', factKeyPrefix?, documentType?}], requestsAllowed?:boolean} closed object",
+      "policy": "{policyId, policyVersion, scopeKind:'blanket'|'principal', match:{principalIds?, modules?, transports?}, defaultAction:'deny', files:[{projectId, paths?, pathPrefixes?, excludePaths?, read, write}], derived?:[{kind:'fact'|'derived-document', read:'allow'|'deny', write:'allow'|'deny', factKeyPrefix?, documentType?, profileIds?}], requestsAllowed?:boolean} closed object",
       "read": "{kind:'whole'} | {kind:'line-ranges', ranges:[{startLine,endLine}]} | {kind:'declaration-signature', declarations:[{nodeId?, symbolId?, name?}]} | {kind:'deny'}",
       "write": "{kind:'whole'} | {kind:'section-between-line-anchors', sections:[{start:{nodeId,textSha256}, end:{nodeId,textSha256}}]} | {kind:'deny'}",
       "requestEnvelope": "{schema:'emerald-agent-fence/1', files:[same closed file rule subset], derived?:[same closed derived rules], requestId?} closed object; contains constraints only, never principal/authority grants; narrowing intersection only",
-      "derivedRule": "{kind:'fact'|'derived-document', read:'allow'|'deny', write:'allow'|'deny', factKeyPrefix? only for fact, documentType? only for derived-document} closed object"
+      "derivedRule": "{kind:'fact'|'derived-document', read:'allow'|'deny', write:'allow'|'deny', factKeyPrefix? only for fact, documentType? and profileIds? only for derived-document (profileIds non-empty unique when present for test-run)} closed object"
     },
     "settingStorage": "operator-owned Emerald settings snapshot supplied through injected trusted policy provider to mcp-contract gate and gnosis-store bridge (e.g. <userData>/emerald-agent-fence.json mode 0600 written only by human window admin settings/IPC or operator composition); atomic reload/version update; no MCP/agent/module self-grant",
-    "testRunPolicy": "baseline D-30 default-denies emerald.tests.run and emerald.tests.latest for any active fence (AgentFenceDenied before store/snapshot/spawn); no trusted test-run scope tag/field or binder seam exists; derived test-run scope is deferred",
+    "testRunPolicy": "fenced emerald.tests.run/latest allowed only with effective derived-document rule for documentType 'test-run' matching access write/read and selected profileId in non-empty profileIds, plus every applicable policy/request layer granting whole-project whole-file read coverage (read.kind 'whole', no paths/pathPrefixes/excludePaths narrowing); bridge binds reserved scope tag emerald:scope:<fenceDigest> on derived write and filters derived read/latest to matching tag before pagination; all other fenced test calls default-deny AgentFenceDenied before store/snapshot/spawn (run) or before read (latest); partial snapshot filtering denied",
     "queryPolicy": "baseline D-30 does not add a scoped query predicate to CodeStorePort.query; subset-fenced semantic search refuses AgentFenceDenied before store/provider; existing query allowed only when effective read fence is whole-project and all project docs readable",
     "reservedArgKeys": [
       "fence",
@@ -1395,6 +1395,7 @@
       "bindingMalformedForgedMismatched": "InvalidArgument",
       "reviewPolicyChangedNarrowedRevoked": "ConflictError",
       "reservedArgKey": "UnknownField"
-    }
+    },
+    "trustedScopeTagPrefix": "emerald:scope:"
   }
 }

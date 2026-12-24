@@ -28,6 +28,7 @@ export interface AgentFenceDerivedRule {
   write: 'allow' | 'deny'
   factKeyPrefix?: string
   documentType?: 'test-run'
+  profileIds?: readonly string[]
 }
 export interface AgentFenceFileRule {
   projectId: string
@@ -123,7 +124,7 @@ const SNAPSHOT_KEYS = new Set(['schema', 'requireFenceForAgents', 'policies', 'p
 const POLICY_KEYS = new Set(['policyId', 'policyVersion', 'scopeKind', 'match', 'defaultAction', 'files', 'derived', 'requestsAllowed'])
 const MATCH_KEYS = new Set(['principalIds', 'modules', 'transports'])
 const FILE_RULE_KEYS = new Set(['projectId', 'paths', 'pathPrefixes', 'excludePaths', 'read', 'write'])
-const DERIVED_KEYS = new Set(['kind', 'read', 'write', 'factKeyPrefix', 'documentType'])
+const DERIVED_KEYS = new Set(['kind', 'read', 'write', 'factKeyPrefix', 'documentType', 'profileIds'])
 const READ_KEYS: Record<string, readonly string[]> = {
   whole: ['kind'], deny: ['kind'], 'line-ranges': ['kind', 'ranges'], 'declaration-signature': ['kind', 'declarations']
 }
@@ -285,6 +286,11 @@ function validateDerivedRule(value: unknown, ctx: CorrelationContext, field: str
     if (value.factKeyPrefix !== undefined) return refuse('UnknownField', ctx, { field: `${field}/factKeyPrefix` })
     if (value.documentType !== undefined && value.documentType !== 'test-run') return refuse('ValueOutOfRange', ctx, { field: `${field}/documentType` })
     if (value.documentType !== undefined) out.documentType = value.documentType
+    if (value.profileIds !== undefined) {
+      const ids = stringArray(value.profileIds, ctx, `${field}/profileIds`, limitValue('MAX_FENCE_RULES'), true)
+      if (!ids.ok) return ids
+      out.profileIds = ids.value
+    }
   }
   return ok(out)
 }
@@ -794,6 +800,7 @@ export interface AgentFenceDerivedQuery {
   access: 'read' | 'write'
   factKey?: string
   documentType?: string
+  profileId?: string
 }
 
 export function evaluateAgentFenceDerivedScope(context: AgentFenceContext, query: AgentFenceDerivedQuery, ctx: CorrelationContext): Outcome<{ active: boolean; allowed: boolean }> {
@@ -806,12 +813,22 @@ export function evaluateAgentFenceDerivedScope(context: AgentFenceContext, query
       if (r[query.access] !== 'allow') return false
       if (r.kind === 'fact' && r.factKeyPrefix && query.factKey && !query.factKey.startsWith(r.factKeyPrefix)) return false
       if (r.kind === 'derived-document' && r.documentType && query.documentType && r.documentType !== query.documentType) return false
+      if (r.profileIds && (!query.profileId || !r.profileIds.includes(query.profileId))) return false
       return true
     })
     if (!match) return ok({ active: true, allowed: false })
   }
   void ctx
   return ok({ active: true, allowed: true })
+}
+
+export function evaluateAgentFenceWholeProjectRead(context: AgentFenceContext, projectId: string, ctx: CorrelationContext): Outcome<{ active: boolean; allowed: boolean }> {
+  if (!context.active) return ok({ active: false, allowed: true })
+  const layers = [...context.policies.map((p) => p.files), ...(context.envelope ? [context.envelope.files] : [])]
+  if (layers.length === 0) return ok({ active: true, allowed: false })
+  const allowed = layers.every((rules) => rules.some((r) => r.projectId === projectId && r.read.kind === 'whole' && (r.paths?.length ?? 0) === 0 && (r.pathPrefixes?.length ?? 0) === 0 && (r.excludePaths?.length ?? 0) === 0))
+  void ctx
+  return ok({ active: true, allowed })
 }
 
 export function toAgentFenceReviewBinding(context: AgentFenceContext): AgentFenceReviewBinding {

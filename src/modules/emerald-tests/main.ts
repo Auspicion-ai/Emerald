@@ -6,6 +6,7 @@ import { ok, refuse, type ClockPort, type CorrelationContext, type IdPort, type 
 import type { CodeGraphPort, CodeStorePort, ProjectHandle } from '../../shared/emerald/ports.js'
 import { isPlainObject, validateId } from '../../shared/emerald/validate.js'
 import type { ToolCatalogPort, ToolHandler, ToolRegistration, ToolContext } from '../../mcp/types.js'
+import { evaluateAgentFenceDerivedScope, evaluateAgentFenceWholeProjectRead, type AgentFenceContext } from '../../shared/emerald/agent-fence.js'
 import { isSufficientDebugSettings, resolveRunnerProfile, type RunnerProfileCatalog } from './profiles.js'
 import {
   buildTestRunRecord,
@@ -66,6 +67,21 @@ const RESERVED_ARG_KEYS = new Set([
 ])
 
 function sha256(text: string): string { return createHash('sha256').update(text, 'utf8').digest('hex') }
+
+function activeFenceOf(ctx: unknown): AgentFenceContext | undefined {
+  const f = (ctx as { fence?: AgentFenceContext } | undefined)?.fence
+  return f && f.active ? f : undefined
+}
+
+function fenceTestRunAllowed(fence: AgentFenceContext, access: 'read' | 'write', projectId: string, profileId: string | undefined, ctx: CorrelationContext): Outcome<true> {
+  const whole = evaluateAgentFenceWholeProjectRead(fence, projectId, ctx)
+  if (!whole.ok) return whole as Outcome<never>
+  if (!whole.value.allowed) return refuse('AgentFenceDenied', ctx, { field: 'fence', detail: 'fenced test-run requires whole-project read scope' })
+  const allowed = evaluateAgentFenceDerivedScope(fence, { kind: 'derived-document', access, documentType: 'test-run', ...(profileId ? { profileId } : {}) }, ctx)
+  if (!allowed.ok) return allowed as Outcome<never>
+  if (!allowed.value.allowed) return refuse('AgentFenceDenied', ctx, { field: 'fence', detail: 'fenced test-run scope denied' })
+  return ok(true)
+}
 
 export class EmeraldTestsModule {
   private readonly deps: EmeraldTestsModuleDeps
@@ -181,9 +197,6 @@ export class EmeraldTestsModule {
     if (!/^[A-Za-z0-9._:-]{8,128}$/.test(cctx.correlationId) || cctx.correlationId === 'tests-handler') {
       return this.fail('tests.run', 'tests.run', 'InvalidArgument', { ...cctx, correlationId: 'tests-handler' }, { field: '/correlationId', detail: 'valid correlationId required' })
     }
-    if ((ctx as { fence?: { active?: boolean } }).fence?.active === true) {
-      return this.fail('tests.run', 'tests.run', 'AgentFenceDenied', cctx, { field: 'fence', detail: 'fenced agent test tools are default-denied' })
-    }
     let snapCleanup: (() => Promise<void>) | undefined
     let runToken: string | undefined
     let profileIdForLock: string | undefined
@@ -198,6 +211,11 @@ export class EmeraldTestsModule {
         return this.fail('tests.run', 'tests.run', 'InvalidArgument', cctx, { subject: 'profile', field: '/profileId' })
       }
       const profileId = a.profileId
+      const runFence = activeFenceOf(ctx)
+      if (runFence) {
+        const allowedRun = fenceTestRunAllowed(runFence, 'write', pid.value, profileId, cctx)
+        if (!allowedRun.ok) return this.fail('tests.run', 'tests.run', allowedRun.refusal.name, cctx, { subject: profileId, field: 'fence', detail: 'fenced test-run denied' })
+      }
       const profile = await resolveRunnerProfile(this.deps.profiles, profileId, cctx, this.deps.frameworks)
       if (!profile.ok) {
         const event = profile.refusal.name === 'UnsupportedEdit' || profile.refusal.name === 'OperationUnsupported' ? 'tests.run' : 'tests.run'
@@ -343,9 +361,6 @@ export class EmeraldTestsModule {
     if (!/^[A-Za-z0-9._:-]{8,128}$/.test(cctx.correlationId) || cctx.correlationId === 'tests-handler') {
       return this.fail('tests.latest', 'tests.latest', 'InvalidArgument', { ...cctx, correlationId: 'tests-handler' }, { field: '/correlationId', detail: 'valid correlationId required' })
     }
-    if ((ctx as { fence?: { active?: boolean } }).fence?.active === true) {
-      return this.fail('tests.latest', 'tests.latest', 'AgentFenceDenied', cctx, { field: 'fence', detail: 'fenced agent test tools are default-denied' })
-    }
     try {
       const closed = this.closed(args, ['projectId', 'profileId'], ['projectId'], cctx)
       if (!closed.ok) return this.fail('tests.latest', 'tests.latest', closed.refusal.name, cctx, { field: closed.refusal.field, detail: closed.refusal.detail })
@@ -358,6 +373,11 @@ export class EmeraldTestsModule {
           return this.fail('tests.latest', 'tests.latest', 'InvalidArgument', cctx, { subject: 'profile', field: '/profileId' })
         }
         profileId = a.profileId
+      }
+      const latestFence = activeFenceOf(ctx)
+      if (latestFence) {
+        const allowedLatest = fenceTestRunAllowed(latestFence, 'read', pid.value, profileId, cctx)
+        if (!allowedLatest.ok) return this.fail('tests.latest', 'tests.latest', allowedLatest.refusal.name, cctx, { subject: profileId ?? pid.value, field: 'fence', detail: 'fenced test-run denied' })
       }
       const project = await this.resolveProject(pid.value, cctx)
       if (!project.ok) return this.fail('tests.latest', 'tests.latest', project.refusal.name, cctx, { subject: project.refusal.subject ?? pid.value, field: project.refusal.field, detail: project.refusal.detail })

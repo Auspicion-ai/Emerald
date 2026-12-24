@@ -455,3 +455,46 @@ describe('D-30 follow-ups: operator policy file, provider reload, and scoped ada
     }
   })
 })
+
+describe('D-30 follow-up: fenced test-run scope marker', () => {
+  it('binds a bridge scope tag on derived write and filters derived reads by fence scope/profile', async () => {
+    const { makeTestBridge } = await import('../gnosis-store/bridge-fixture.js')
+    const { canonicalJsonString: cj } = await import('../../../src/shared/emerald/canonical-json.js')
+    const policy: AgentFencePolicy = {
+      policyId: 'fence-testrunner-v1',
+      policyVersion: 1,
+      scopeKind: 'principal',
+      match: { principalIds: ['agent-tester'] },
+      defaultAction: 'deny',
+      files: [{ projectId: 'prj-test', read: { kind: 'whole' }, write: { kind: 'deny' } }],
+      derived: [{ kind: 'derived-document', read: 'allow', write: 'allow', documentType: 'test-run', profileIds: ['profile-node'] }]
+    }
+    const snapshot = makeSnapshot([policy])
+    const t = await makeTestBridge({ fencePolicy: snapshot })
+    try {
+      const opened = await t.call('/emerald-store/open-project', { name: 'Emerald', projectId: 'prj-test' })
+      expect(opened.status).toBe(200)
+      const wikiId = opened.json.value.wikiId
+      const agentOpts = () => ({
+        token: capabilityToken({ sub: 'agent-tester', kind: 'agent', roles: [], transport: 'http', module: 'emerald-tests', sessionId: undefined }),
+        module: 'emerald-tests', kind: 'agent', roles: [], transport: 'http'
+      })
+      const payload = cj({ profileId: 'profile-node', runId: 'run-1' })
+      const badProfile = await t.call('/emerald-store/derived-documents/write', { wikiId, documentType: 'test-run', title: 'bad', tags: [], payload: cj({ profileId: 'other-profile', runId: 'run-2' }) }, agentOpts())
+      expect(badProfile.status).toBe(400)
+      expect(badProfile.json.refusal.name).toBe('AgentFenceDenied')
+      const written = await t.call('/emerald-store/derived-documents/write', { wikiId, documentType: 'test-run', title: 'good', tags: ['profile:profile-node'], payload }, agentOpts())
+      expect(written.status, JSON.stringify(written.json)).toBe(200)
+      expect(written.json.value.documentId).toBeTruthy()
+      const read = await t.call('/emerald-store/derived-documents/read', { wikiId, documentType: 'test-run', tags: ['profile:profile-node'] }, agentOpts())
+      expect(read.status, JSON.stringify(read.json)).toBe(200)
+      expect(read.json.value.items.length).toBe(1)
+      expect(read.json.value.items[0].tags.some((tag: string) => tag.startsWith('emerald:scope:'))).toBe(true)
+      const otherProfileRead = await t.call('/emerald-store/derived-documents/read', { wikiId, documentType: 'test-run', tags: ['profile:other-profile'] }, agentOpts())
+      expect(otherProfileRead.status).toBe(400)
+      expect(otherProfileRead.json.refusal.name).toBe('AgentFenceDenied')
+    } finally {
+      await t.close()
+    }
+  })
+})
