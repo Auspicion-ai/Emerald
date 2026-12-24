@@ -191,7 +191,7 @@ export class ReviewStore {
       if (kind !== undefined && kind !== 'import') {
         return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/kind', detail: 'import candidate kind mismatch' })
       }
-    } else if (tool === 'emerald.fact.compile') {
+    } else if (tool === 'emerald.fact.compile' || tool === 'emerald.attribution.propose') {
       if (kind !== undefined && kind !== 'pending-fact' && kind !== 'fact') {
         return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/kind', detail: 'fact candidate kind mismatch' })
       }

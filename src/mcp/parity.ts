@@ -495,7 +495,7 @@ function validateFieldSpec(spec: unknown, tool: string, ctx: CorrelationContext,
   if (type === 'object') {
     if (!isPlainObject(spec.fields)) return refuse('SchemaMismatch', ctx, { subject: tool, field: `${field}/fields`, detail: 'argSchema object fields missing' })
     for (const key of Object.keys(spec.fields)) {
-      const keyOutcome = validateArgKey(key, tool, ctx, field, isRoot)
+      const keyOutcome = validateArgKey(key, tool, ctx, field, false)
       if (!keyOutcome.ok) return keyOutcome
       const child = validateFieldSpec((spec.fields as Record<string, unknown>)[key], tool, ctx, `${field}/fields/${key}`, false)
       if (!child.ok) return child

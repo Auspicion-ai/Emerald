@@ -1,0 +1,164 @@
+{
+  "schema": "emerald-module-manifest/1",
+  "name": "emerald-intelligence",
+  "appNamespace": "emerald",
+  "tools": [
+    {
+      "internalName": "module:emerald-intelligence.emerald.search.semantic",
+      "tool": "emerald.search.semantic",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "semantic-search",
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-intelligence.emerald.attribution.query",
+      "tool": "emerald.attribution.query",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "query-attribution",
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-intelligence.emerald.attribution.propose",
+      "tool": "emerald.attribution.propose",
+      "group": "emerald-intelligence",
+      "mutates": true,
+      "uiAction": "propose-attribution",
+      "minAiTier": "non-code",
+      "reviewGated": true
+    },
+    {
+      "internalName": "module:emerald-intelligence.emerald.fact.compile",
+      "tool": "emerald.fact.compile",
+      "group": "emerald-intelligence",
+      "mutates": true,
+      "uiAction": "compile-fact",
+      "minAiTier": "non-code",
+      "reviewGated": true
+    }
+  ],
+  "publicTools": [
+    {
+      "tool": "emerald.search.semantic",
+      "name": "emerald.search.semantic",
+      "action": "semantic-search"
+    },
+    {
+      "tool": "emerald.attribution.query",
+      "name": "emerald.attribution.query",
+      "action": "query-attribution"
+    },
+    {
+      "tool": "emerald.attribution.propose",
+      "name": "emerald.attribution.propose",
+      "action": "propose-attribution"
+    },
+    {
+      "tool": "emerald.fact.compile",
+      "name": "emerald.fact.compile",
+      "action": "compile-fact"
+    }
+  ],
+  "groups": [
+    {
+      "id": "emerald-intelligence",
+      "label": "Emerald Intelligence",
+      "tools": [
+        "emerald.attribution.propose",
+        "emerald.fact.compile"
+      ]
+    },
+    {
+      "id": "read",
+      "label": "Read",
+      "tools": [
+        "emerald.search.semantic",
+        "emerald.attribution.query"
+      ]
+    }
+  ],
+  "panes": [
+    {
+      "id": "pane-emerald-attribution",
+      "zone": "right",
+      "title": "Attribution",
+      "bodyId": "emerald-attribution-list"
+    }
+  ],
+  "templates": [
+    {
+      "key": "search",
+      "label": "Search",
+      "target": "stage-emerald-search",
+      "stage": "author-search"
+    }
+  ],
+  "services": [
+    {
+      "name": "gnosis",
+      "endpoint": "http://127.0.0.1:3789",
+      "methods": [
+        "POST"
+      ],
+      "auth": "host-capability",
+      "capability": {
+        "audience": "emerald-gnosis",
+        "scope": "emerald-store:gnosis",
+        "keyIdRef": "ring-1"
+      }
+    }
+  ],
+  "requests": [
+    "emerald.search.semantic",
+    "emerald.attribution.query",
+    "emerald.attribution.propose",
+    "emerald.fact.compile"
+  ],
+  "events": {
+    "subscribe": [
+      "emerald.review.stageReply"
+    ],
+    "publish": [
+      "emerald.review.stageRequest",
+      "emerald.attribution.updated",
+      "emerald.search.openFile"
+    ]
+  },
+  "toolCatalog": [
+    {
+      "name": "emerald.search.semantic",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "semantic-search",
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.attribution.query",
+      "group": "read",
+      "mutates": false,
+      "uiAction": "query-attribution",
+      "minAiTier": "non-generative",
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.attribution.propose",
+      "group": "emerald-intelligence",
+      "mutates": true,
+      "uiAction": "propose-attribution",
+      "minAiTier": "non-code",
+      "reviewGated": true
+    },
+    {
+      "name": "emerald.fact.compile",
+      "group": "emerald-intelligence",
+      "mutates": true,
+      "uiAction": "compile-fact",
+      "minAiTier": "non-code",
+      "reviewGated": true
+    }
+  ]
+}
