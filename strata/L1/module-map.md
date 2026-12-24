@@ -15,6 +15,7 @@
 | `refactor-cascade` | `RC` | foundation module `emerald-refactor` | `src/modules/emerald-refactor/**` | symbol resolution, cascade plan/preview/apply, refactor pane and tools | `CodeGraphPort`, `CodeStorePort`, `ToolCatalogPort` | `shared-contracts`, `code-graph`, `gnosis-store`, `mcp-contract` |
 | `ai-tooling` | `AI` | foundation module `emerald-intelligence` | `src/modules/emerald-intelligence/**` | embeddings/fact compilation, attribution matching, semantic search, proposals, attribution pane and tools | `CodeStorePort`, `CodeGraphPort`, `EmbeddingPort`, `AttributionPort`, `ToolCatalogPort` | `shared-contracts`, `code-graph`, `gnosis-store`, `mcp-contract` |
 | `test-instrumentation` | `TI` | foundation module `emerald-tests` | `src/modules/emerald-tests/**` | debug test run, line execution counts/timings, latest-run query, test pane and tools | `CodeStorePort`, `CodeGraphPort`, `TestRunnerPort`, `ToolCatalogPort` | `shared-contracts`, `code-graph`, `gnosis-store`, `mcp-contract` |
+| `git-management` | `GM` | foundation module `emerald-git` | `src/modules/emerald-git/**` | GitPort local Git adapter, `emerald.git.*` tools, `pane-emerald-git`, export/import sync staging, operator Git profile consumer | `CodeStorePort` (read-only), `CodeGraphPort`, `ToolCatalogPort`, D-23 event bus, operator Git profiles | `shared-contracts`, `code-graph`, `gnosis-store`, `mcp-contract` |
 | `oracle-harness` | `OH` | test/packaging library | `tests/**`, `scripts/verify-*.mjs` (planned) | deterministic fixtures, oracle comparators, E2E battery drivers, preflight checks | all declared ports only | `shared-contracts`, `mcp-contract` |
 
 ## 2. Dependency order (acyclic)
@@ -27,7 +28,8 @@ shared-contracts
   ├── editor-ui        <- code-graph, gnosis-store, mcp-contract
   ├── refactor-cascade <- code-graph, gnosis-store, mcp-contract
   ├── ai-tooling       <- code-graph, gnosis-store, mcp-contract
-  └── test-instrumentation <- code-graph, gnosis-store, mcp-contract
+  ├── test-instrumentation <- code-graph, gnosis-store, mcp-contract
+  └── git-management   <- code-graph, gnosis-store, mcp-contract
 oracle-harness -> (all public ports only; never private module internals)
 ```
 
@@ -42,6 +44,8 @@ No back-edge is permitted. `code-graph` does not import `gnosis-store`; persiste
 | `emerald-intelligence` | own tools, `gnosis` service, optional embedding/attribution provider handles | attribution pane, search stage template | pane `pane-emerald-attribution`; template `search`; tools `emerald.search.semantic`, `emerald.attribution.*`, `emerald.fact.compile` |
 | `emerald-tests` | own tools, `gnosis` service, test runner child process | tests/probs panes, test rows | panes `pane-emerald-tests`, `pane-emerald-problems`; tools `emerald.tests.*` |
 
+| `emerald-git` | own tools, read-only `gnosis` service, GitPort child-process adapter, `git-profiles` operator settings/consumer | Git management pane, status/diff/branch/commit/sync actions | pane `pane-emerald-git`; group `emerald-git`; tools `emerald.git.*` (planned) |
+
 Foundation's own `menus`, `workspace`, and `tiles` modules remain foundation-owned and are not re-authored. Module tool registration follows the host's manifest declaration rules: internal names are `module:<module>.<tool>`, public leaves use the boot-owned `emerald` namespace, and duplicate leaves refuse the whole module (`app-namespace-claimed`). No module calls another module directly.
 
 ## 4. Ownership and boundary rules
@@ -53,6 +57,7 @@ Foundation's own `menus`, `workspace`, and `tiles` modules remain foundation-own
 - `ai-tooling` never mutates source files or refactor plans; it proposes facts/attributions through its own tools.
 - `test-instrumentation` never edits source; it records derived test-run documents/facts through `CodeStorePort`.
 - `mcp-contract` owns catalog/parity validation; feature modules own their tool handlers and UI action bindings.
+- `git-management` (planned `emerald-git`) owns only operator-approved export-worktree Git operations and a constrained local `GitPort`; it never writes Gnosis directly and stages explicit two-way sync import through D-23 to `editor-ui`/D-24 approval. Its `gnosis` service access is read-only; no network/remote/credential Git operations exist in the first increment.
 - Agent work fences (D-30) are a cross-cutting authority layer: `shared-contracts` owns the closed `emerald-agent-fence/1` model/validation/intersection/digest and pure predicates; `mcp-contract` resolves immutable fence context from the trusted invocation handle/request envelope and enforces gate pre-checks; `code-graph` owns insertion-stable anchor reconciliation, signature projection, and section-edit validation helpers; owning handlers enforce projections/edit/plan/derived scopes; `gnosis-store` bridge re-enforces operator policies on every store route; `editor-ui` locks review staging/approval to the fence. Human window UI and D-20 review actions remain unfenced.
 - `editor-ui` consumes `ProjectFsPort` (provided by `code-graph`) only through operator-configured `ImportProfile` roots; tool arguments never carry arbitrary host paths. Principal/role/groups come only from `PrincipalResolver` opaque handles, never from renderer-constructed objects.
 - D-17 bridge authentication/identity binding is ruled Option A (2026-12-22; FR-FOUNDATION-01); runtime modules declare `auth:'host-capability'` with the closed manifest request member `capability:{audience,scope,keyIdRef}` only after the foundation generic capability release and D-21/D-22 rulings; all bridge routes remain fail-closed `Unauthenticated` until then.

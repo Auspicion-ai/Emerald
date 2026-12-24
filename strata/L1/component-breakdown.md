@@ -94,7 +94,15 @@ Foundation owns window/menu/zones/pane chrome/tabs/security/MCP transport/servic
 - **Key invariants:** layer separation (unit/integration/envelope/oracle/live-electron; docs layer in gate); no sibling internals/production imports; exact byte/SHA oracle; no wildcard expectations; fake markers only; deterministic seams; parks explicit; no writes outside temp roots.
 - **Implementation units:** fixtures/manifest -> comparators/assertions -> seams/fakes -> battery/live harness -> Playwright session runner/page objects -> parity/gate -> release evidence.
 
-### 2.10 External boundaries / feature requests
+### 2.10 `git-management` / `emerald-git` (GM, planned)
+- **Boundary / purpose:** foundation module `emerald-git`: operator-approved local export-worktree Git management pane, local `GitPort` adapter/child-process hardening, status/diff/log/branches/stage/unstage/commit/checkout, export preview/apply (Gnosis→worktree), import preview/apply (worktree→Gnosis staged review), no network/credentials/remotes in first increment.
+- **Owns:** `src/modules/emerald-git/**` (planned).
+- **Provides:** `GitPort`; group `emerald-git`; tools status/diff/log/branches/stage/unstage/commit/checkout/export_preview/export_apply/import_preview/import_apply; pane `pane-emerald-git`; operator `git-profiles` settings consumer.
+- **Consumes:** shared-contracts Git types/validators, code-graph parse/validate/compile/projection, gnosis-store read-only service operations, mcp-contract gate/catalog, foundation event bus (D-23 review staging), operator Git profiles.
+- **Key invariants:** Gnosis sole code authority; no direct Gnosis writes from git-management; path/root jail under approved profile; child process argv allowlist/shell:false/hooks+filters+fsmonitor+credentials disabled; bounded output; no raw host paths/secrets; local-first no network; preview/apply single-use revalidation; homogeneous review items (modify batch/add single/delete single); deletion requires new approved committed-source delete operation; Git sync always staged; human self-approval allowance only for human-origin staging; fenced agents default-deny all Git tools in first increment.
+- **Implementation units (planned):** contracts/profiles -> GitPort/process jail -> status/diff/log/branches -> stage/commit/checkout -> export preview/apply -> import preview/apply + review staging -> deletion approval path -> pane/actions -> oracle fixtures/Playwright.
+
+### 2.11 External boundaries / feature requests
 - **Gnosis engine:** authority for documents/graphs/facts/changes; no engine modification. Gnosis rejected export request requests read-only compile-export route returning `{text,sha256,lineCount,revision}`; Emerald interim compiler active.
 - **Foundation (`provident-electron`):** shell, auth/session, UI/MCP host, service lifecycle. FR-FOUNDATION-01 requests signed host capability identity for bridge calls; bridge fails closed until landed.
 - **Provider/LLM (optional local):** operator-configured only; AI tiers gate use; no cloud dependency for core.

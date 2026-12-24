@@ -79,6 +79,8 @@ Accepted decisions are taken from the user brief or inherited constraints; propo
 
 - **D-30 (ACCEPTED 2026-12-23):** Optional agent work fences — closed `emerald-agent-fence/1` policy snapshot (blanket + per-principal) and request-scoped narrowing envelope, intersection-only; immutable fence context enforced at `mcp-contract` gate, module handlers, and authoritative `gnosis-store` bridge; projection + default-deny reads; stable line-node anchor sections with insertion-stable reconciliation; review staging/approval fence lock; `AgentFenceDenied`, `MAX_FENCE_POLICIES`, `MAX_FENCE_RULES`, `MAX_FENCE_RANGES`, `MAX_FENCE_REQUEST_BYTES`, `AV-19..AV-21`, `ATK-E2E-13`. See `FR-EMERALD-02`.
 
+- **D-31 (ACCEPTED 2026-12-24):** Git management pane — new `git-management`/`emerald-git` module, pane `pane-emerald-git`, operator-approved export worktrees, local GitPort/child-process hardening, local-first parity, explicit two-way reviewed sync with homogeneous reviewed items, reviewed committed-source deletion path, always-staged Git sync import with human self-approval allowance, first-increment Git fence default-deny. Planning phase; canonical/L2/L3 design wave pending.
+
 ## 5. Implementation order after freeze
 
 1. `shared-contracts` + tools canonical generator/lint baseline.
