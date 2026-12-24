@@ -1,3 +1,4 @@
+import { redactRecord } from '../../shared/emerald/log.js'
 import type { Outcome, Refusal } from '../../shared/emerald/result.js'
 import { ok, refuse } from '../../shared/emerald/result.js'
 import type { LatestTestRunView } from './metrics.js'
@@ -20,7 +21,7 @@ export interface TestsClientDeps {
 
 export function testsRenderRefusalName(reason: unknown): 'InvalidState' | 'InvalidArgument' {
   const text = typeof reason === 'string' ? reason : ''
-  if (text === 'render-node-addressable' || /duplicate/i.test(text)) return 'InvalidArgument'
+  if (text === 'render-node-addressable' || text === 'render-duplicate-node-id' || text === 'duplicate node id') return 'InvalidArgument'
   return 'InvalidState'
 }
 
@@ -44,42 +45,37 @@ export class EmeraldTestsClient {
   getView(): LatestTestRunView | null { return this.view }
   getRefusal(): Refusal | null { return this.refusal }
 
+  private renderFail(ctx: { correlationId: string }, nodeId: string, reason: string): Outcome<ProvidentForest> {
+    const name = testsRenderRefusalName(reason)
+    const out = refuse(name, ctx, { subject: nodeId, field: 'render', detail: reason })
+    try {
+      this.deps.logger?.write(redactRecord({
+        level: 'warn', subsystem: 'test-instrumentation', event: 'tests.render', operation: 'render',
+        refusal: name, correlationId: ctx.correlationId, at: this.deps.clock.now(), subject: nodeId, detail: reason
+      }))
+    } catch { /* ignore */ }
+    return out
+  }
+
   private authorPane(id: string, forest: ProvidentForest): Outcome<ProvidentForest> {
     const ctx = { correlationId: 'tests-client-render' }
     const nodeId = forest[0]?.css?.id ?? id
-    const injected = this.deps.faults?.uiRender?.(nodeId, 'pane')
-    if (typeof injected === 'string' || injected === true) {
-      const reason = typeof injected === 'string' ? injected : 'render-node-addressable'
-      const name = testsRenderRefusalName(reason)
-      const out = refuse(name, ctx, { subject: nodeId, field: 'render', detail: reason })
-      try {
-        this.deps.logger?.write({
-          level: 'warn', subsystem: 'test-instrumentation', event: 'tests.render', operation: 'render',
-          refusal: name, correlationId: ctx.correlationId, at: this.deps.clock.now(), subject: nodeId, detail: reason
-        })
-      } catch { /* ignore */ }
-      return out
-    }
     try {
+      const injected = this.deps.faults?.uiRender?.(nodeId, 'pane')
+      if (typeof injected === 'string' || injected === true) {
+        return this.renderFail(ctx, nodeId, typeof injected === 'string' ? injected : 'render-node-addressable')
+      }
       const answer = this.deps.render.pane(id).author(forest)
       if (answer && typeof answer === 'object') {
         const a = answer as { status?: unknown; reason?: unknown; ok?: unknown; refusal?: { name?: unknown } }
         if (a.status === 'rejected' || a.status === 'refused' || a.status === 'error' || a.ok === false) {
           const reason = typeof a.reason === 'string' ? a.reason : typeof a.refusal?.name === 'string' ? a.refusal.name : 'render-target-unknown'
-          const name = testsRenderRefusalName(reason)
-          const out = refuse(name, ctx, { subject: nodeId, field: 'render', detail: reason })
-          try {
-            this.deps.logger?.write({
-              level: 'warn', subsystem: 'test-instrumentation', event: 'tests.render', operation: 'render',
-              refusal: name, correlationId: ctx.correlationId, at: this.deps.clock.now(), subject: nodeId, detail: reason
-            })
-          } catch { /* ignore */ }
-          return out
+          return this.renderFail(ctx, nodeId, reason)
         }
       }
       return ok(forest)
     } catch {
-      return refuse('InvalidState', ctx, { subject: nodeId, field: 'render', detail: 'render failed' })
+      return this.renderFail(ctx, nodeId, 'render-foreign')
     }
   }
 

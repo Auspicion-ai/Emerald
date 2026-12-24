@@ -40,8 +40,12 @@ export function authorProblemPane(view: LatestTestRunView | null, refusal: Refus
     return [node('section', 'pane-emerald-problems', undefined, { children: problems })]
   }
   if (view) {
+    const maxRows = Math.min(limitValue('MAX_UI_PALETTE_ITEMS'), limitValue('MAX_SEARCH_TOP_K'))
+    let emitted = 0
     for (const test of view.record.tests) {
+      if (emitted >= maxRows) break
       if (test.outcome !== 'failed' && test.outcome !== 'error') continue
+      emitted += 1
       problems.push(node('div', `emerald-test-row-${test.testId}`, `${test.testId} · ${test.outcome}`, {
         props: { testId: test.testId, outcome: test.outcome }
       }))

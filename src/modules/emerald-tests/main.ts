@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { limitValue, TOOL_BY_NAME } from '../../shared/emerald/canonical.js'
 import { canonicalJsonString } from '../../shared/emerald/canonical-json.js'
-import { emitInfo, emitRefusal, type LogSink } from '../../shared/emerald/log.js'
+import { emitInfo, emitRefusal, redactRecord, type LogSink } from '../../shared/emerald/log.js'
 import { ok, refuse, type ClockPort, type CorrelationContext, type IdPort, type Outcome } from '../../shared/emerald/result.js'
 import type { CodeGraphPort, CodeStorePort, ProjectHandle } from '../../shared/emerald/ports.js'
 import { isPlainObject, validateId } from '../../shared/emerald/validate.js'
@@ -78,7 +78,19 @@ export class EmeraldTestsModule {
 
   constructor(deps: EmeraldTestsModuleDeps) {
     this.deps = deps
-    this.sink = deps.logger && isLogSink(deps.logger) ? deps.logger : (deps.log && isLogSink(deps.log) ? deps.log : undefined)
+    const rawLogger: any = deps.logger ?? deps.log
+    if (rawLogger && isLogSink(rawLogger)) this.sink = rawLogger
+    else if (rawLogger && typeof rawLogger.emit === 'function') {
+      this.sink = {
+        write(record) {
+          try {
+            rawLogger.emit('test-instrumentation', record.event, record.operation,
+              { name: record.refusal ?? 'InternalError', correlationId: record.correlationId, ...(record.subject !== undefined ? { subject: record.subject } : {}), ...(record.field !== undefined ? { field: record.field } : {}), ...(record.detail !== undefined ? { detail: record.detail } : {}) },
+              { ...(record.subject !== undefined ? { subject: record.subject } : {}), ...(record.field !== undefined ? { field: record.field } : {}), ...(record.requestId !== undefined ? { requestId: record.requestId } : {}), ...(record.actor !== undefined ? { actor: record.actor } : {}) })
+          } catch { /* ignore */ }
+        }
+      }
+    } else this.sink = undefined
   }
 
   private limit(key: string): number {
@@ -96,7 +108,11 @@ export class EmeraldTestsModule {
   }
 
   private fail<T>(event: string, operation: string, name: Parameters<typeof refuse>[0], ctx: CorrelationContext & { requestId?: string; actor?: string }, spec: { subject?: string; field?: string; detail?: string }): Outcome<T> {
-    const out = refuse(name, ctx, spec)
+    const downstream = new Set(['Unauthenticated', 'EngineUnavailable', 'EngineError', 'ConflictError', 'ProviderError', 'ProviderUnavailable', 'DocumentNotFound', 'FileNotFound', 'ProjectNotFound'])
+    const safeSpec = downstream.has(name)
+      ? { ...spec, detail: 'operation failed' }
+      : spec
+    const out = refuse(name, ctx, safeSpec)
     this.logRefusal(event, operation, out.refusal, ctx)
     return out as Outcome<T>
   }
@@ -162,9 +178,13 @@ export class EmeraldTestsModule {
 
   async runTests(args: unknown, ctx: Partial<ToolContext> | CorrelationContext = {}): Promise<Outcome<TestRunReceipt>> {
     const cctx = this.corrCtx(ctx)
+    if (!/^[A-Za-z0-9._:-]{8,128}$/.test(cctx.correlationId) || cctx.correlationId === 'tests-handler') {
+      return this.fail('tests.run', 'tests.run', 'InvalidArgument', { ...cctx, correlationId: 'tests-handler' }, { field: '/correlationId', detail: 'valid correlationId required' })
+    }
     let snapCleanup: (() => Promise<void>) | undefined
     let runToken: string | undefined
     let profileIdForLock: string | undefined
+    let acquiredProfileLock = false
     try {
       const closed = this.closed(args, ['projectId', 'profileId'], ['projectId', 'profileId'], cctx)
       if (!closed.ok) return this.fail('tests.run', 'tests.run', closed.refusal.name, cctx, { field: closed.refusal.field, detail: closed.refusal.detail })
@@ -175,7 +195,6 @@ export class EmeraldTestsModule {
         return this.fail('tests.run', 'tests.run', 'InvalidArgument', cctx, { subject: 'profile', field: '/profileId' })
       }
       const profileId = a.profileId
-      profileIdForLock = profileId
       const profile = await resolveRunnerProfile(this.deps.profiles, profileId, cctx, this.deps.frameworks)
       if (!profile.ok) {
         const event = profile.refusal.name === 'UnsupportedEdit' || profile.refusal.name === 'OperationUnsupported' ? 'tests.run' : 'tests.run'
@@ -185,6 +204,8 @@ export class EmeraldTestsModule {
         return this.fail('tests.run', 'tests.run', 'ConflictError', cctx, { subject: profileId, field: '/profileId', detail: 'a run is already active for this profile' })
       }
       this.activeProfiles.add(profileId)
+      profileIdForLock = profileId
+      acquiredProfileLock = true
       const project = await this.resolveProject(pid.value, cctx)
       if (!project.ok) return this.fail('tests.run', 'tests.run', project.refusal.name, cctx, { subject: project.refusal.subject ?? pid.value, field: project.refusal.field, detail: project.refusal.detail })
       const snapshot = await materializeSnapshot(project.value.wikiId, {
@@ -248,26 +269,35 @@ export class EmeraldTestsModule {
       })
       if (!written.ok) return this.fail('tests.run', 'tests.run', written.refusal.name, cctx, { subject: written.refusal.subject ?? runId, field: written.refusal.field, detail: written.refusal.detail })
       const receipt = written.value as any
-      if (!isPlainObject(receipt) || typeof receipt.documentId !== 'string' || receipt.documentId.length === 0 ||
-          typeof receipt.revision !== 'number' || !Number.isInteger(receipt.revision) || receipt.revision < 1 ||
+      if (!isPlainObject(receipt) || typeof receipt.documentId !== 'string' || receipt.documentId.length === 0 || receipt.documentId.length > 128 ||
+          typeof receipt.revision !== 'number' || !Number.isSafeInteger(receipt.revision) || receipt.revision < 1 ||
           (receipt.status !== 'created' && receipt.status !== 'reconciled') ||
-          typeof receipt.payloadSha256 !== 'string' || typeof receipt.title !== 'string' ||
-          !Array.isArray(receipt.tags) || receipt.tags.some((t: unknown) => typeof t !== 'string')) {
+          typeof receipt.payloadSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(receipt.payloadSha256) ||
+          typeof receipt.title !== 'string' || receipt.title.length === 0 || receipt.title.length > limitValue('MAX_TITLE_CHARS') ||
+          !Array.isArray(receipt.tags) || receipt.tags.length > 64 || receipt.tags.some((t: unknown) => typeof t !== 'string' || t.length === 0 || t.length > 128)) {
         return this.fail('tests.run', 'tests.run', 'EngineError', cctx, { subject: runId, detail: 'malformed derived write receipt' })
       }
       let verification: 'mismatch' | undefined
       const expectedDigest = sha256(payload)
-      const tagsOk = receipt.tags.includes(profileTag) && receipt.tags.includes(settingsTag)
+      const requiredBridgeTags = ['emerald', 'emerald:doc:test-run', `emerald:project:${pid.value}`]
+      const allowedTags = new Set([...requiredBridgeTags, profileTag, settingsTag])
+      const receiptTags = receipt.tags as string[]
+      const nonceTags = receiptTags.filter((t: string) => t.startsWith('emerald:nonce:'))
+      const unexpectedTags = receiptTags.filter((t: string) => !allowedTags.has(t) && !t.startsWith('emerald:nonce:'))
+      const tagsOk = requiredBridgeTags.every((t) => receiptTags.includes(t)) &&
+        receiptTags.includes(profileTag) && receiptTags.includes(settingsTag) &&
+        nonceTags.length <= 1 && unexpectedTags.length === 0
       if (receipt.payloadSha256 !== expectedDigest || receipt.title !== title || !tagsOk) {
         verification = 'mismatch'
         if (this.sink) {
           try {
-            this.sink.write({
+            this.sink.write(redactRecord({
               level: 'warn', subsystem: 'test-instrumentation', event: 'tests.run', operation: 'tests.run',
               correlationId: cctx.correlationId, at: this.deps.clock.now(), subject: receipt.documentId,
               ...(cctx.requestId !== undefined ? { requestId: cctx.requestId } : {}),
+              ...(cctx.actor !== undefined ? { actor: cctx.actor } : {}),
               detail: 'derived write receipt verification mismatch'
-            })
+            }))
           } catch { /* ignore */ }
         }
       }
@@ -299,7 +329,7 @@ export class EmeraldTestsModule {
     } catch {
       return this.fail('tests.run', 'tests.run', 'InternalError', cctx, { detail: 'internal failure' })
     } finally {
-      if (profileIdForLock) this.activeProfiles.delete(profileIdForLock)
+      if (acquiredProfileLock && profileIdForLock) this.activeProfiles.delete(profileIdForLock)
       if (runToken) this.activeRuns.delete(runToken)
       if (snapCleanup) { try { await snapCleanup() } catch { /* ignore */ } }
     }
@@ -307,6 +337,9 @@ export class EmeraldTestsModule {
 
   async latestTests(args: unknown, ctx: Partial<ToolContext> | CorrelationContext = {}): Promise<Outcome<LatestTestRunView>> {
     const cctx = this.corrCtx(ctx)
+    if (!/^[A-Za-z0-9._:-]{8,128}$/.test(cctx.correlationId) || cctx.correlationId === 'tests-handler') {
+      return this.fail('tests.latest', 'tests.latest', 'InvalidArgument', { ...cctx, correlationId: 'tests-handler' }, { field: '/correlationId', detail: 'valid correlationId required' })
+    }
     try {
       const closed = this.closed(args, ['projectId', 'profileId'], ['projectId'], cctx)
       if (!closed.ok) return this.fail('tests.latest', 'tests.latest', closed.refusal.name, cctx, { field: closed.refusal.field, detail: closed.refusal.detail })
@@ -326,6 +359,7 @@ export class EmeraldTestsModule {
       const pageLimit = limitValue('MAX_SEARCH_TOP_K')
       const maxPages = limitValue('MAX_PROJECT_FILES')
       let offset = 0
+      let exhausted = false
       for (let page = 0; page < maxPages; page += 1) {
         const read = await this.deps.store.readDerivedDocuments({
           wikiId: project.value.wikiId,
@@ -336,21 +370,36 @@ export class EmeraldTestsModule {
           correlationId: cctx.correlationId
         })
         if (!read.ok) return this.fail('tests.latest', 'tests.latest', read.refusal.name, cctx, { subject: read.refusal.subject ?? pid.value, field: read.refusal.field, detail: read.refusal.detail })
+        if (read.value.items.length === 0 && read.value.hasMore) {
+          return this.fail('tests.latest', 'tests.latest', 'EngineError', cctx, { subject: pid.value, detail: 'malformed derived document page' })
+        }
         for (const item of read.value.items) {
           const parsed = parseStoredRecord(item.payload, cctx)
           if (!parsed.ok) return this.fail('tests.latest', 'tests.latest', parsed.refusal.name, cctx, { subject: parsed.refusal.subject ?? item.documentId, field: parsed.refusal.field, detail: parsed.refusal.detail })
+          if (parsed.value.projectId !== pid.value || parsed.value.wikiId !== project.value.wikiId) {
+            return this.fail('tests.latest', 'tests.latest', 'SchemaMismatch', cctx, { subject: item.documentId, field: '/projectId', detail: 'stored test-run project/wiki mismatch' })
+          }
           if (!isSufficientDebugSettings(parsed.value.debugSettings)) continue
           if (profileId !== undefined && parsed.value.profileId !== profileId) continue
           records.push({ documentId: item.documentId, revision: item.revision, record: parsed.value })
         }
-        if (!read.value.hasMore || read.value.items.length === 0) break
+        if (!read.value.hasMore) { exhausted = true; break }
         offset += read.value.items.length
+      }
+      if (!exhausted && records.length === 0) {
+        return this.fail('tests.latest', 'tests.latest', 'TooManyFiles', cctx, { subject: 'MAX_PROJECT_FILES', detail: 'latest pagination exceeded MAX_PROJECT_FILES pages' })
       }
       const selected = selectMostRecentRun(records, profileId)
       if (!selected.ok) {
         if (selected.refusal.name === 'TestRunNotFound') {
-          const out = refuse('TestRunNotFound', cctx, { subject: pid.value, detail: selected.refusal.detail })
-          if (this.sink) emitInfo(this.sink, 'test-instrumentation', 'tests.latest', 'tests.latest', cctx, this.deps.clock, { subject: pid.value, detail: 'no matching test run' })
+          const subject = profileId !== undefined ? `${pid.value}/${profileId}` : pid.value
+          const out = refuse('TestRunNotFound', cctx, { subject, detail: selected.refusal.detail })
+          if (this.sink) {
+            emitRefusal(this.sink, 'test-instrumentation', 'tests.latest', 'tests.latest', out.refusal, this.deps.clock, {
+              ...(cctx.requestId !== undefined ? { requestId: cctx.requestId } : {}),
+              ...(cctx.actor !== undefined ? { actor: cctx.actor } : {})
+            })
+          }
           return out
         }
         return this.fail('tests.latest', 'tests.latest', selected.refusal.name, cctx, { detail: selected.refusal.detail })

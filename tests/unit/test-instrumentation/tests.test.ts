@@ -117,7 +117,7 @@ class FakeTestsStore {
       documentId,
       revision,
       title: input.title,
-      tags: ['emerald', 'emerald:doc:test-run', ...input.tags],
+      tags: ['emerald', 'emerald:doc:test-run', 'emerald:project:prj-0001', 'emerald:nonce:0123456789abcdef', ...input.tags],
       payload: input.payload,
       createdAt: new Date(Date.parse(FIXED_NOW) + this.derivedSeq * 1000).toISOString()
     }

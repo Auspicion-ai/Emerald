@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { limitValue } from '../../shared/emerald/canonical.js'
 import { CanonicalJsonError, canonicalJsonString, parseJsonStrict } from '../../shared/emerald/canonical-json.js'
 import { ok, refuse, type ClockPort, type CorrelationContext, type Outcome } from '../../shared/emerald/result.js'
-import { isPlainObject, validateIsoUtc } from '../../shared/emerald/validate.js'
+import { isPlainObject, validateIsoUtc, validateProjectPath } from '../../shared/emerald/validate.js'
 import { compareStrings } from '../../shared/emerald/ordering.js'
 import {
   computeDebugSettingsKey,
@@ -234,9 +234,6 @@ export function validateRawTrace(
   if (raw.events.length > limitValue('MAX_TEST_EVENTS')) {
     return refuse('OversizeInput', ctx, { field: '/trace/events', detail: 'events exceed MAX_TEST_EVENTS' })
   }
-  if (raw.events.length > limitValue('MAX_TEST_LINE_ROWS')) {
-    return refuse('OversizeInput', ctx, { field: '/trace/events', detail: 'events exceed MAX_TEST_LINE_ROWS' })
-  }
   const testOutcome = new Map(run.tests.map((t) => [t.testId, t.outcome]))
   const snapshotById = new Map(snapshot.map((s) => [s.documentId, s]))
   const seen = new Set<string>()
@@ -261,13 +258,13 @@ export function validateRawTrace(
     const outcome = testOutcome.get(e.testId)
     if (outcome === undefined) return refuse('CoverageDataInvalid', ctx, { field: `${prefix}/testId`, detail: 'unknown testId' })
     if (outcome === 'skipped') return refuse('CoverageDataInvalid', ctx, { field: `${prefix}/testId`, detail: 'skipped test must emit no line rows' })
-    if (e.executions === 0) continue
     const file = snapshotById.get(e.documentId)
     if (!file) return refuse('CoverageDataInvalid', ctx, { field: `${prefix}/documentId`, detail: 'unknown snapshot documentId' })
     if (e.line > file.lineCount) return refuse('CoverageDataInvalid', ctx, { field: `${prefix}/line`, detail: 'line exceeds snapshot file lineCount' })
     const key = `${e.testId}:${e.documentId}:${e.line}`
     if (seen.has(key)) return refuse('CoverageDataInvalid', ctx, { field: prefix, detail: 'duplicate line row' })
     seen.add(key)
+    if (e.executions === 0) continue
     events.push({ testId: e.testId, documentId: e.documentId, line: e.line, executions: e.executions, totalTimeUs: e.totalTimeUs })
   }
   if (events.length > limitValue('MAX_TEST_LINE_ROWS')) {
@@ -407,7 +404,7 @@ function validateRecordShape(value: unknown, ctx: CorrelationContext): Outcome<T
   const outcomeById = new Map<string, string>()
   for (let i = 0; i < value.tests.length; i += 1) {
     const t = value.tests[i]
-    if (!isPlainObject(t) || typeof t.testId !== 'string' || t.testId.length === 0 ||
+    if (!isPlainObject(t) || Object.keys(t).some((k) => !new Set(['testId', 'outcome', 'durationUs', 'executions', 'lineCount']).has(k)) || typeof t.testId !== 'string' || t.testId.length === 0 || t.testId.length > 512 ||
         !['passed', 'failed', 'skipped', 'error'].includes(t.outcome as string) ||
         !nonNegativeInt(t.durationUs) || !nonNegativeInt(t.executions) || !nonNegativeInt(t.lineCount)) {
       return refuse('CoverageDataInvalid', ctx, { field: `/tests/${i}` })
@@ -421,7 +418,8 @@ function validateRecordShape(value: unknown, ctx: CorrelationContext): Outcome<T
   const seenLine = new Set<string>()
   for (let i = 0; i < value.lines.length; i += 1) {
     const l = value.lines[i]
-    if (!isPlainObject(l) || typeof l.testId !== 'string' || typeof l.documentId !== 'string' || typeof l.path !== 'string' ||
+    const lAllowed = new Set(['testId', 'documentId', 'path', 'line', 'executions', 'totalTimeUs', 'averageTimeUs', 'outcome'])
+    if (!isPlainObject(l) || Object.keys(l).some((k) => !lAllowed.has(k)) || typeof l.testId !== 'string' || l.testId.length === 0 || l.testId.length > 512 || typeof l.documentId !== 'string' || l.documentId.length === 0 || l.documentId.length > 128 || typeof l.path !== 'string' || l.path.length === 0 || !validateProjectPath(l.path, ctx).ok ||
         !nonNegativeInt(l.line) || l.line < 1 || !nonNegativeInt(l.executions) || l.executions < 1 ||
         !nonNegativeInt(l.totalTimeUs) || !nonNegativeInt(l.averageTimeUs) ||
         !['passed', 'failed', 'error'].includes(l.outcome as string)) {
@@ -468,10 +466,13 @@ function validateRecordShape(value: unknown, ctx: CorrelationContext): Outcome<T
     totalExecutions: tests.reduce((n, t) => n + t.executions, 0),
     totalLineRows: lines.length
   }
+  if (Object.keys(s).some((k) => !(k in expected))) return refuse('CoverageDataInvalid', ctx, { field: '/summary', detail: 'summary has extra keys' })
   for (const key of Object.keys(expected) as (keyof typeof expected)[]) {
     if (s[key] !== expected[key]) return refuse('CoverageDataInvalid', ctx, { field: `/summary/${key}`, detail: 'summary inconsistent' })
   }
-  if (!isPlainObject(value.samplingPrecision) || value.samplingPrecision.kind !== 'cpu-samples' ||
+  const expectedStatus = expected.errored > 0 ? 'error' : expected.failed > 0 ? 'failed' : 'passed'
+  if (value.status !== expectedStatus) return refuse('CoverageDataInvalid', ctx, { field: '/status', detail: 'status inconsistent with test outcomes' })
+  if (!isPlainObject(value.samplingPrecision) || Object.keys(value.samplingPrecision).some((k) => !['kind', 'intervalUs', 'note'].includes(k)) || value.samplingPrecision.kind !== 'cpu-samples' ||
       value.samplingPrecision.intervalUs !== settings.value.samplingIntervalUs ||
       typeof value.samplingPrecision.note !== 'string' || value.samplingPrecision.note.length === 0) {
     return refuse('CoverageDataInvalid', ctx, { field: '/samplingPrecision' })
@@ -502,7 +503,7 @@ export function parseStoredRecord(payload: string, ctx: CorrelationContext): Out
   try {
     parsed = parseJsonStrict(payload, { maxDepth: limitValue('MAX_BLOCK_DEPTH'), pointer: '' })
   } catch (err) {
-    if (err instanceof CanonicalJsonError && /forbidden|duplicate/i.test(err.message)) {
+    if (err instanceof CanonicalJsonError && /forbidden|duplicate|lone surrogate/i.test(err.message)) {
       return refuse('InvalidArgument', ctx, { field: '/payload', detail: 'stored payload contains forbidden or duplicate keys' })
     }
     return refuse('CoverageDataInvalid', ctx, { field: '/payload', detail: 'stored payload is not valid canonical JSON' })
@@ -518,7 +519,7 @@ export function selectMostRecentRun(
   const eligible = records.filter((r) => isSufficientDebugSettings(r.record.debugSettings) && (profileId === undefined || r.record.profileId === profileId))
   if (eligible.length === 0) return refuse('TestRunNotFound', ctx, { subject: 'test-run', detail: 'no matching test run found' })
   eligible.sort((a, b) =>
-    compareStrings(b.record.endedAt, a.record.endedAt) ||
+    (Date.parse(b.record.endedAt) - Date.parse(a.record.endedAt)) ||
     compareStrings(b.record.runId, a.record.runId) ||
     compareStrings(b.documentId, a.documentId))
   const best = eligible[0]!

@@ -14,6 +14,7 @@ export interface TestRunInput {
 export interface TestRunnerPort {
   runTests(input: TestRunInput): Promise<Outcome<RawRunResult>>
   collectLineTrace(input: { readonly runToken: string; readonly correlationId: string }): Promise<Outcome<RawLineTrace>>
+  discardRun?(runToken: string): void
 }
 
 export interface TestRunnerDeps {
@@ -23,7 +24,7 @@ export interface TestRunnerDeps {
   readonly limits?: Readonly<Record<string, number | undefined>>
 }
 
-const ALLOWED_ENV_KEYS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'NODE_PATH']
+const ALLOWED_ENV_KEYS = ['PATH', 'LANG', 'LC_ALL', 'TZ']
 const SAFE_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 function limitFrom(limits: Readonly<Record<string, number | undefined>> | undefined, key: string): number {
@@ -47,7 +48,7 @@ export function createTestRunnerPort(deps: TestRunnerDeps = {}): TestRunnerPort 
     try {
       if (typeof deps.sandboxAvailable === 'function') return deps.sandboxAvailable() === true
       if (typeof deps.sandboxAvailable === 'boolean') return deps.sandboxAvailable
-      return process.platform === 'linux' || process.platform === 'darwin'
+      return false
     } catch {
       return false
     }
@@ -66,8 +67,10 @@ export function createTestRunnerPort(deps: TestRunnerDeps = {}): TestRunnerPort 
           const val = process.env[key]
           if (typeof val === 'string') env[key] = val
         }
+        env.HOME = input.sandboxDir
+        env.TMPDIR = input.sandboxDir
         for (const [k, v] of Object.entries(profile.env)) {
-          if (SAFE_ENV_KEY.test(k) && !/token|secret|password|cookie|authorization|capability/i.test(k)) env[k] = v
+          if (SAFE_ENV_KEY.test(k) && !/token|secret|password|cookie|authorization|capability/i.test(k) && !/^(NODE_OPTIONS|NODE_PATH|LD_PRELOAD|DYLD_)/i.test(k)) env[k] = v
         }
         const startedAt = deps.clock?.now?.() ?? new Date().toISOString()
         const maxOut = limitFrom(deps.limits, 'MAX_GRAPH_PAYLOAD_BYTES')
@@ -79,11 +82,19 @@ export function createTestRunnerPort(deps: TestRunnerDeps = {}): TestRunnerPort 
           let crashed = false
           let stdout = ''
           let child: ReturnType<typeof nodeSpawn>
+          const killTree = (): void => {
+            try {
+              const pid = (child as any)?.pid
+              if (typeof pid === 'number' && pid > 0 && process.platform !== 'win32') process.kill(-pid, 'SIGKILL')
+              else if (typeof (child as any)?.kill === 'function') (child as any).kill('SIGKILL')
+            } catch { try { (child as any)?.kill?.('SIGKILL') } catch { /* ignore */ } }
+          }
           try {
             child = spawnImpl(profile.command, profile.args, {
               cwd: input.sandboxDir,
               env,
               shell: false,
+              detached: process.platform !== 'win32',
               stdio: ['ignore', 'pipe', 'pipe']
             })
           } catch {
@@ -98,13 +109,13 @@ export function createTestRunnerPort(deps: TestRunnerDeps = {}): TestRunnerPort 
           }
           const timer = setTimeout(() => {
             timedOut = true
-            try { if (typeof (child as any).kill === 'function') (child as any).kill('SIGKILL') } catch { /* ignore */ }
+            killTree()
             finish(refuse('ProviderError', ctx, { subject: profile.profileId, detail: 'test runner timed out' }))
           }, profile.timeoutMs)
           child.stdout?.on('data', (chunk: Buffer | string) => {
             outBytes += Buffer.byteLength(chunk)
             if (outBytes > maxOut) {
-              try { (child as any).kill('SIGKILL') } catch { /* ignore */ }
+              killTree()
               finish(refuse('OversizeInput', ctx, { subject: profile.profileId, field: 'stdout', detail: 'runner stdout exceeds MAX_GRAPH_PAYLOAD_BYTES' }))
               return
             }
@@ -113,7 +124,7 @@ export function createTestRunnerPort(deps: TestRunnerDeps = {}): TestRunnerPort 
           child.stderr?.on('data', (chunk: Buffer | string) => {
             errBytes += Buffer.byteLength(chunk)
             if (errBytes > maxOut) {
-              try { (child as any).kill('SIGKILL') } catch { /* ignore */ }
+              killTree()
               finish(refuse('OversizeInput', ctx, { subject: profile.profileId, field: 'stderr', detail: 'runner stderr exceeds MAX_GRAPH_PAYLOAD_BYTES' }))
             }
           })
@@ -129,22 +140,43 @@ export function createTestRunnerPort(deps: TestRunnerDeps = {}): TestRunnerPort 
         if (!raw.ok) return raw
         // Reporter protocol: stdout is one canonical JSON object with tests/trace metadata.
         let parsed: any
-        try { parsed = JSON.parse(raw.value.stdout) } catch { parsed = null }
+        try { parsed = JSON.parse(raw.value.stdout) } catch { return refuse('ProviderError', ctx, { subject: profile.profileId, detail: 'malformed runner report' }) }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.tests)) {
+          return refuse('ProviderError', ctx, { subject: profile.profileId, detail: 'malformed runner report' })
+        }
+        if (parsed.tests.length > limitFrom(deps.limits, 'MAX_TEST_EVENTS')) {
+          return refuse('OversizeInput', ctx, { subject: profile.profileId, field: 'tests', detail: 'events exceed MAX_TEST_EVENTS' })
+        }
+        if (parsed.runnerVersion !== undefined && typeof parsed.runnerVersion !== 'string') return refuse('ProviderError', ctx, { subject: profile.profileId, detail: 'malformed runner metadata' })
+        if (parsed.framework !== undefined && typeof parsed.framework !== 'string') return refuse('ProviderError', ctx, { subject: profile.profileId, detail: 'malformed runner metadata' })
+        if (parsed.startedAt !== undefined && typeof parsed.startedAt !== 'string') return refuse('ProviderError', ctx, { subject: profile.profileId, detail: 'malformed runner metadata' })
+        if (parsed.endedAt !== undefined && typeof parsed.endedAt !== 'string') return refuse('ProviderError', ctx, { subject: profile.profileId, detail: 'malformed runner metadata' })
+        if (parsed.trace !== undefined) {
+          if (!parsed.trace || typeof parsed.trace !== 'object' || !Array.isArray(parsed.trace.events)) {
+            return refuse('CoverageDataInvalid', ctx, { subject: profile.profileId, field: 'trace', detail: 'malformed trace envelope' })
+          }
+          if (parsed.trace.events.length > limitFrom(deps.limits, 'MAX_TEST_EVENTS')) {
+            return refuse('OversizeInput', ctx, { subject: profile.profileId, field: 'trace/events', detail: 'events exceed MAX_TEST_EVENTS' })
+          }
+        }
         const endedAt = deps.clock?.now?.() ?? new Date().toISOString()
         const runToken = randomBytes(16).toString('hex')
-        const tests = Array.isArray(parsed?.tests) ? parsed.tests : []
         const result: RawRunResult = {
           runToken,
-          runnerVersion: typeof parsed?.runnerVersion === 'string' ? parsed.runnerVersion : profile.runnerVersion,
-          framework: typeof parsed?.framework === 'string' ? parsed.framework : profile.framework,
-          startedAt: typeof parsed?.startedAt === 'string' ? parsed.startedAt : startedAt,
-          endedAt: typeof parsed?.endedAt === 'string' ? parsed.endedAt : endedAt,
+          runnerVersion: typeof parsed.runnerVersion === 'string' ? parsed.runnerVersion : profile.runnerVersion,
+          framework: typeof parsed.framework === 'string' ? parsed.framework : profile.framework,
+          startedAt: typeof parsed.startedAt === 'string' ? parsed.startedAt : startedAt,
+          endedAt: typeof parsed.endedAt === 'string' ? parsed.endedAt : endedAt,
           exitCode: raw.value.exitCode,
           timedOut: raw.value.timedOut,
           crashed: raw.value.crashed,
-          tests
+          tests: parsed.tests
         }
-        const trace = parsed?.trace !== undefined ? parsed.trace as RawLineTrace : undefined
+        const trace = parsed.trace !== undefined ? parsed.trace as RawLineTrace : undefined
+        if (runs.size >= limitValue('MAX_ACTIVE_PREVIEWS')) {
+          const oldest = runs.keys().next().value
+          if (oldest !== undefined) runs.delete(oldest)
+        }
         runs.set(runToken, { profile, run: result, ...(trace !== undefined ? { trace } : {}) })
         return ok(result)
       } catch {
@@ -162,6 +194,9 @@ export function createTestRunnerPort(deps: TestRunnerDeps = {}): TestRunnerPort 
       } catch {
         return refuse('CoverageDataInvalid', ctx, { subject: input?.runToken ?? 'runToken', detail: 'trace collection failed' })
       }
+    },
+    discardRun(runToken: string): void {
+      try { runs.delete(runToken) } catch { /* ignore */ }
     }
   }
 }

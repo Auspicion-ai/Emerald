@@ -38,11 +38,13 @@ export const DEFAULT_FRAMEWORK_ADAPTERS: readonly string[] = ['typescript', 'jav
 
 export function isSufficientDebugSettings(s: unknown): s is DebugSettings {
   if (!isPlainObject(s)) return false
+  const keys = new Set(['lineMetrics', 'preciseCoverage', 'profiler', 'samplingIntervalUs', 'reporterHook', 'framework'])
+  if (Object.keys(s).some((k) => !keys.has(k))) return false
   return s.lineMetrics === true &&
     s.preciseCoverage === true &&
     s.profiler === 'sampling' &&
     s.reporterHook === true &&
-    typeof s.samplingIntervalUs === 'number' && Number.isInteger(s.samplingIntervalUs) && s.samplingIntervalUs > 0 &&
+    typeof s.samplingIntervalUs === 'number' && Number.isSafeInteger(s.samplingIntervalUs) && s.samplingIntervalUs > 0 &&
     typeof s.framework === 'string' && s.framework.length > 0 && s.framework.length <= 64
 }
 
@@ -62,10 +64,12 @@ export function validateDebugSettings(value: unknown, ctx: CorrelationContext): 
   if (value.profiler !== 'sampling' && value.profiler !== 'none') {
     return refuse('ValueOutOfRange', ctx, { field: '/debugSettings/profiler', detail: 'profiler must be sampling or none' })
   }
-  if (typeof value.samplingIntervalUs !== 'number' || !Number.isInteger(value.samplingIntervalUs)) {
+  if (typeof value.samplingIntervalUs !== 'number') {
     return refuse('InvalidArgument', ctx, { field: '/debugSettings/samplingIntervalUs', detail: 'expected integer microseconds' })
   }
-  if (value.samplingIntervalUs <= 0) return refuse('ValueOutOfRange', ctx, { field: '/debugSettings/samplingIntervalUs', detail: 'samplingIntervalUs must be positive' })
+  if (!Number.isSafeInteger(value.samplingIntervalUs) || value.samplingIntervalUs <= 0) {
+    return refuse('ValueOutOfRange', ctx, { field: '/debugSettings/samplingIntervalUs', detail: 'samplingIntervalUs must be a positive safe integer' })
+  }
   if (typeof value.framework !== 'string' || value.framework.length === 0 || value.framework.length > 64) {
     return refuse('InvalidArgument', ctx, { field: '/debugSettings/framework', detail: 'expected framework string' })
   }
@@ -122,15 +126,17 @@ export function validateRunnerProfile(
     if (typeof k !== 'string' || k.length === 0 || k.length > 128 || typeof v !== 'string' || v.length > 4096) {
       return refuse('InvalidArgument', ctx, { subject: profileId, field: '/profile/env' })
     }
-    if (/token|secret|password|cookie|authorization|capability/i.test(k)) {
+    if (/token|secret|password|cookie|authorization|capability/i.test(k) || /^(NODE_OPTIONS|NODE_PATH|LD_PRELOAD|DYLD_|HOME$|TMPDIR$)/i.test(k)) {
       return refuse('InvalidArgument', ctx, { subject: profileId, field: '/profile/env', detail: 'credential environment variable not allowed' })
     }
     env[k] = v
   }
-  if (typeof value.timeoutMs !== 'number' || !Number.isInteger(value.timeoutMs)) {
+  if (typeof value.timeoutMs !== 'number') {
     return refuse('InvalidArgument', ctx, { subject: profileId, field: '/profile/timeoutMs' })
   }
-  if (value.timeoutMs <= 0) return refuse('ValueOutOfRange', ctx, { subject: profileId, field: '/profile/timeoutMs', detail: 'timeoutMs must be positive' })
+  if (!Number.isSafeInteger(value.timeoutMs) || value.timeoutMs <= 0 || value.timeoutMs > 2147483647) {
+    return refuse('ValueOutOfRange', ctx, { subject: profileId, field: '/profile/timeoutMs', detail: 'timeoutMs must be a positive safe integer within timer bounds' })
+  }
   if (typeof value.runnerVersion !== 'string' || value.runnerVersion.length === 0 || value.runnerVersion.length > 64) {
     return refuse('InvalidArgument', ctx, { subject: profileId, field: '/profile/runnerVersion' })
   }
