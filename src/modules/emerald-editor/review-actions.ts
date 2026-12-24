@@ -387,8 +387,8 @@ export class ReviewActions {
 
   private isBatchCandidate(candidate: Record<string, unknown>): boolean {
     if (candidate.kind === 'save' || candidate.kind === 'import' || candidate.kind === 'fact' || candidate.kind === 'pending-fact') return false
-    return candidate.kind === 'staged-batch' || candidate.kind === 'refactor-batch' || candidate.kind === 'refactor' ||
-      (candidate.kind === undefined && Array.isArray(candidate.operations))
+    return candidate.kind === 'staged-batch' || candidate.kind === 'refactor-batch' || candidate.kind === 'refactor' || candidate.kind === 'refactor-cascade' ||
+      (candidate.kind === undefined && (Array.isArray(candidate.operations) || Array.isArray(candidate.files)))
   }
 
   private candidateGraph(candidate: Record<string, unknown>): unknown {
@@ -503,9 +503,22 @@ export class ReviewActions {
     candidate: Record<string, unknown>,
     ctx: CorrelationContext & { readonly requestId?: string; readonly actor?: string }
   ): Promise<Outcome<InternalApproval>> {
-    const rawOps = candidate.operations
+    const isCascade = candidate.kind === 'refactor-cascade' && Array.isArray(candidate.files)
+    const rawOps = isCascade
+      ? (candidate.files as unknown[]).map((rawFile) => {
+          if (!isPlainObject(rawFile)) return rawFile
+          return {
+            documentId: rawFile.documentId,
+            baseRevision: rawFile.baseRevision,
+            graph: rawFile.graph,
+            title: typeof rawFile.path === 'string' && rawFile.path.length > 0 ? rawFile.path : String(rawFile.documentId ?? 'file'),
+            tags: [],
+            expectedGraphHash: rawFile.graphHash
+          }
+        })
+      : candidate.operations
     if (!Array.isArray(rawOps) || rawOps.length === 0) {
-      return this.failure(action, 'InvalidArgument', ctx, { subject: review.reviewId, field: '/candidateChange/operations', detail: 'staged batch candidate requires operations' })
+      return this.failure(action, 'InvalidArgument', ctx, { subject: review.reviewId, field: isCascade ? '/candidateChange/files' : '/candidateChange/operations', detail: 'staged batch candidate requires operations' })
     }
     if (rawOps.length > limit(this.deps, 'MAX_CASCADE_FILES')) {
       return this.failure(action, 'OversizeInput', ctx, { subject: review.reviewId, field: '/candidateChange/operations', detail: 'operations exceed MAX_CASCADE_FILES' })

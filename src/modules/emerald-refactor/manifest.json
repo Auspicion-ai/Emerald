@@ -1,0 +1,115 @@
+{
+  "schema": "emerald-module-manifest/1",
+  "name": "emerald-refactor",
+  "appNamespace": "emerald",
+  "tools": [
+    {
+      "internalName": "module:emerald-refactor.emerald.refactor.preview",
+      "tool": "emerald.refactor.preview",
+      "group": "emerald-refactor",
+      "mutates": false,
+      "uiAction": "preview-refactor",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "internalName": "module:emerald-refactor.emerald.refactor.apply",
+      "tool": "emerald.refactor.apply",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "apply-refactor",
+      "minAiTier": null,
+      "reviewGated": true
+    }
+  ],
+  "publicTools": [
+    {
+      "tool": "emerald.refactor.preview",
+      "name": "emerald.refactor.preview",
+      "action": "preview-refactor"
+    },
+    {
+      "tool": "emerald.refactor.apply",
+      "name": "emerald.refactor.apply",
+      "action": "apply-refactor"
+    }
+  ],
+  "groups": [
+    {
+      "id": "emerald-refactor",
+      "label": "Emerald Refactor",
+      "tools": [
+        "emerald.refactor.preview"
+      ]
+    },
+    {
+      "id": "emerald-edit",
+      "label": "Emerald Edit",
+      "tools": [
+        "emerald.refactor.apply"
+      ]
+    }
+  ],
+  "panes": [
+    {
+      "id": "pane-emerald-refactor",
+      "zone": "right",
+      "title": "Refactor",
+      "bodyId": "emerald-refactor-preview"
+    }
+  ],
+  "templates": [
+    {
+      "key": "diff",
+      "label": "Refactor Diff",
+      "target": "stage-emerald-diff",
+      "stage": "author-diff"
+    }
+  ],
+  "services": [
+    {
+      "name": "gnosis",
+      "endpoint": "http://127.0.0.1:3789",
+      "methods": [
+        "POST"
+      ],
+      "auth": "host-capability",
+      "capability": {
+        "audience": "emerald-gnosis",
+        "scope": "emerald-store:gnosis",
+        "keyIdRef": "ring-1"
+      }
+    }
+  ],
+  "requests": [
+    "emerald.refactor.preview",
+    "emerald.refactor.apply"
+  ],
+  "events": {
+    "subscribe": [
+      "emerald.review.stageReply"
+    ],
+    "publish": [
+      "emerald.review.stageRequest",
+      "emerald.refactor.applied"
+    ]
+  },
+  "toolCatalog": [
+    {
+      "name": "emerald.refactor.preview",
+      "group": "emerald-refactor",
+      "mutates": false,
+      "uiAction": "preview-refactor",
+      "minAiTier": null,
+      "reviewGated": false
+    },
+    {
+      "name": "emerald.refactor.apply",
+      "group": "emerald-edit",
+      "mutates": true,
+      "uiAction": "apply-refactor",
+      "minAiTier": null,
+      "reviewGated": true
+    }
+  ]
+}

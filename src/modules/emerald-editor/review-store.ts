@@ -78,6 +78,7 @@ export function normalizeStageRequestInput(
   const legacy = hasTopTool || !hasCreatedAt || !hasExpiresAt
   if (!legacy) return { input: value, legacy: false }
   const copy: Record<string, unknown> = { ...value }
+  if (copy.kind === 'refactor-cascade') delete copy.kind
   if (hasTopTool) {
     const topTool = copy.tool
     delete copy.tool
@@ -197,19 +198,20 @@ export class ReviewStore {
         return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/factKey', detail: 'fact candidate requires factKey' })
       }
     } else if (tool === 'emerald.refactor.apply') {
-      if (kind !== undefined && kind !== 'staged-batch' && kind !== 'refactor-batch' && kind !== 'refactor') {
+      if (kind !== undefined && kind !== 'staged-batch' && kind !== 'refactor-batch' && kind !== 'refactor' && kind !== 'refactor-cascade') {
         return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/kind', detail: 'refactor candidate kind mismatch' })
       }
-      if (!Array.isArray(candidate.operations) || candidate.operations.length === 0) {
-        return refuse('InvalidArgument', ctx, { subject: tool, field: '/candidateChange/operations', detail: 'refactor candidate requires operations' })
+      const rawOps = kind === 'refactor-cascade' && Array.isArray(candidate.files) ? candidate.files : candidate.operations
+      if (!Array.isArray(rawOps) || rawOps.length === 0) {
+        return refuse('InvalidArgument', ctx, { subject: tool, field: kind === 'refactor-cascade' ? '/candidateChange/files' : '/candidateChange/operations', detail: 'refactor candidate requires operations' })
       }
-      if (candidate.operations.length > Math.min(limit(this.deps, 'MAX_CASCADE_FILES'), limitValue('MAX_CASCADE_FILES'))) {
-        return refuse('OversizeInput', ctx, { subject: tool, field: '/candidateChange/operations', detail: 'operations exceed MAX_CASCADE_FILES' })
+      if (rawOps.length > Math.min(limit(this.deps, 'MAX_CASCADE_FILES'), limitValue('MAX_CASCADE_FILES'))) {
+        return refuse('OversizeInput', ctx, { subject: tool, field: kind === 'refactor-cascade' ? '/candidateChange/files' : '/candidateChange/operations', detail: 'operations exceed MAX_CASCADE_FILES' })
       }
-      for (let i = 0; i < candidate.operations.length; i += 1) {
-        const op = candidate.operations[i]
+      for (let i = 0; i < rawOps.length; i += 1) {
+        const op = rawOps[i]
         if (!isPlainObject(op)) {
-          return refuse('InvalidArgument', ctx, { subject: tool, field: `/candidateChange/operations/${i}`, detail: 'operation must be an object' })
+          return refuse('InvalidArgument', ctx, { subject: tool, field: `/candidateChange/${kind === 'refactor-cascade' ? 'files' : 'operations'}/${i}`, detail: 'operation must be an object' })
         }
       }
     } else if (kind === 'staged-batch' || kind === 'refactor-batch' || kind === 'refactor' || kind === 'fact' || kind === 'pending-fact' || kind === 'save' || kind === 'import') {
