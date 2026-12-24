@@ -16,6 +16,8 @@ import {
   validateReviewId,
   validateReviewStageReply,
   validateReviewStageRequest,
+  validateGitReviewStageRequest,
+  validateReviewStageDelivery,
   validateReviewStageResult,
   type PendingReview,
   type ReviewBulkSnapshot,
@@ -23,6 +25,7 @@ import {
   type ReviewStageReply,
   type ReviewStageRequest,
   type ReviewStageResult,
+  type ReviewStageDelivery,
   type ReviewTarget
 } from '../../shared/emerald/review.js'
 import { isPlainObject } from '../../shared/emerald/validate.js'
@@ -118,6 +121,7 @@ export function normalizeStageRequestInput(
 export class ReviewStore {
   private readonly deps: ReviewStoreDeps
   private readonly records = new Map<string, PendingReview>()
+  private readonly deliveries = new Map<string, ReviewStageDelivery>()
 
   constructor(deps: ReviewStoreDeps) {
     this.deps = deps
@@ -285,7 +289,7 @@ export class ReviewStore {
     return ok(true)
   }
 
-  stage(request: unknown): Outcome<PendingReview> {
+  stage(request: unknown, delivery?: unknown): Outcome<PendingReview> {
     const raw = isPlainObject(request) ? request : {}
     const correlationId = isCorrelation(raw.correlationId) ? raw.correlationId : 'review-stage'
     const ctx: CorrelationContext = {
@@ -301,13 +305,30 @@ export class ReviewStore {
       const validated = validateReviewStageRequest(normalized.input, ctx)
       if (!validated.ok) return validated
       const req: ReviewStageRequest = validated.value
-      if (!(APPLIES_TO_ORIGINS as readonly string[]).includes(req.origin)) {
-        return refuse('InvalidArgument', ctx, { subject: req.requestId ?? req.actingAgent.tool, field: '/origin', detail: 'review staging accepts llm/mcp origins only' })
-      }
       const tool = req.actingAgent.tool
+      const explicitGit = tool === 'emerald.git.import_apply'
+      if (!(APPLIES_TO_ORIGINS as readonly string[]).includes(req.origin) && !(req.origin === 'human' && explicitGit)) {
+        return refuse('InvalidArgument', ctx, { subject: req.requestId ?? tool, field: '/origin', detail: 'review staging accepts llm/mcp origins only except explicit human Git import' })
+      }
       const canonical = TOOL_BY_NAME.get(tool)
       if (!GATED_TOOLS.includes(tool) || !canonical || canonical.reviewGated !== true) {
         return refuse('InvalidArgument', ctx, { subject: tool, field: '/actingAgent/tool', detail: 'tool is not canonically review-gated' })
+      }
+      let verifiedDelivery: ReviewStageDelivery | undefined
+      if (explicitGit) {
+        if (req.fence?.active) return refuse('AgentFenceDenied', ctx, { subject: tool, field: '/fence', detail: 'fenced agents are default-denied Git tools' })
+        if (delivery === undefined) return refuse('NotAuthorized', ctx, { subject: tool, field: '/delivery', detail: 'trusted delivery provenance required for Git staging' })
+        const dv = validateReviewStageDelivery(delivery, ctx)
+        if (!dv.ok) return dv
+        verifiedDelivery = dv.value
+        if (verifiedDelivery.producerModule !== 'emerald-git' || verifiedDelivery.principalId !== req.actingAgent.principalId || verifiedDelivery.transport !== req.actingAgent.transport || verifiedDelivery.origin !== req.origin) {
+          return refuse('InvalidArgument', ctx, { subject: tool, field: '/delivery', detail: 'delivery provenance does not match stage request' })
+        }
+        if (req.origin === 'human' && (verifiedDelivery.principalKind !== 'human' || verifiedDelivery.transport !== 'window' || !verifiedDelivery.roles.includes('admin') || typeof verifiedDelivery.sessionId !== 'string' || verifiedDelivery.sessionId.length === 0)) {
+          return refuse('NotAuthorized', ctx, { subject: tool, field: '/delivery', detail: 'human Git staging requires trusted human window admin delivery' })
+        }
+        const gitReq = validateGitReviewStageRequest(req, ctx)
+        if (!gitReq.ok) return refuse(gitReq.refusal.name, ctx, { subject: tool, field: gitReq.refusal.field, detail: gitReq.refusal.detail })
       }
       const maxTargets = Math.min(limit(this.deps, 'MAX_CASCADE_FILES'), limitValue('MAX_CASCADE_FILES'))
       if (req.target.length > maxTargets) {
@@ -315,8 +336,10 @@ export class ReviewStore {
       }
       const targetCheck = this.validateTargetSemantics(req.target, ctx)
       if (!targetCheck.ok) return targetCheck
-      const candidateShape = this.validateCandidateShape(tool, req.candidateChange, ctx)
-      if (!candidateShape.ok) return candidateShape
+      if (!explicitGit) {
+        const candidateShape = this.validateCandidateShape(tool, req.candidateChange, ctx)
+        if (!candidateShape.ok) return candidateShape
+      }
       let candidateSize: number
       try {
         candidateSize = Buffer.byteLength(canonicalJsonString(req.candidateChange), 'utf8')
@@ -366,16 +389,18 @@ export class ReviewStore {
           graphHash: t.graphHash,
           candidateGraphHash: t.candidateGraphHash,
           highlightRanges: t.highlightRanges.map((r) => ({ startLine: r.startLine, endLine: r.endLine })),
-          priorState: t.priorState
+          priorState: t.priorState,
+          ...(t.changeKind !== undefined ? { changeKind: t.changeKind } : {}),
+          ...(t.manifestBaseRevision !== undefined ? { manifestBaseRevision: t.manifestBaseRevision } : {})
         }))),
         candidateChange: deepCloneFreeze(req.candidateChange),
         createdAt,
         expiresAt,
         status: 'pending',
-        ...(req.fence !== undefined ? { fence: deepCloneFreeze(req.fence) } : {}),
-        ...(req.fenceScope !== undefined ? { fenceScope: deepCloneFreeze(req.fenceScope) } : {})
+        ...(req.fence !== undefined ? { fence: deepCloneFreeze(req.fence) } : {})
       }
       this.records.set(review.reviewId, review)
+      if (verifiedDelivery !== undefined) this.deliveries.set(review.reviewId, verifiedDelivery)
       this.emitLifecycle('emerald.review.staged', this.stageMetadata(review))
       return ok(review)
     } catch {
@@ -415,6 +440,8 @@ export class ReviewStore {
     if (!normalized.ok) return normalized
     return ok(this.list(normalized.value))
   }
+
+  getDelivery(reviewId: string): ReviewStageDelivery | undefined { return this.deliveries.get(reviewId) }
 
   get(reviewId: string, ctx: CorrelationContext = this.context()): Outcome<PendingReview> {
     const id = validateReviewId(reviewId, ctx)
@@ -508,10 +535,12 @@ export class ReviewStore {
 
   remove(reviewId: string): void {
     this.records.delete(reviewId)
+    this.deliveries.delete(reviewId)
   }
 
   withdraw(): void {
     this.records.clear()
+    this.deliveries.clear()
   }
 }
 
@@ -565,7 +594,7 @@ export class ReviewBusEndpoint {
     return limitValue(key)
   }
 
-  async onStageRequest(payload: unknown): Promise<Outcome<ReviewStageReply>> {
+  async onStageRequest(payload: unknown, delivery?: unknown): Promise<Outcome<ReviewStageReply>> {
     const raw = isPlainObject(payload) ? payload : {}
     const reqId = isRequestId(raw.requestId) ? raw.requestId : undefined
     const corr = isCorrelation(raw.correlationId) ? raw.correlationId : this.boundaryCorrelation()
@@ -612,10 +641,11 @@ export class ReviewBusEndpoint {
         return log(validated.refusal.name, validated.refusal.field, reqId ?? 'review-stage', validated.refusal.detail)
       }
       const req = validated.value
-      if (!(APPLIES_TO_ORIGINS as readonly string[]).includes(req.origin)) {
-        return log('InvalidArgument', '/origin', req.requestId ?? req.actingAgent.tool, 'review staging accepts llm/mcp origins only')
-      }
       const tool = req.actingAgent.tool
+      const explicitGit = tool === 'emerald.git.import_apply'
+      if (!(APPLIES_TO_ORIGINS as readonly string[]).includes(req.origin) && !(req.origin === 'human' && explicitGit)) {
+        return log('InvalidArgument', '/origin', req.requestId ?? tool, 'review staging accepts llm/mcp origins only except explicit human Git import')
+      }
       const canonical = TOOL_BY_NAME.get(tool)
       if (!GATED_TOOLS.includes(tool) || !canonical || canonical.reviewGated !== true) {
         return log('InvalidArgument', '/actingAgent/tool', tool, 'tool is not canonically review-gated')
@@ -641,7 +671,7 @@ export class ReviewBusEndpoint {
       if (size > this.limit('MAX_GRAPH_PAYLOAD_BYTES')) {
         return log('OversizeInput', '/candidateChange', req.requestId ?? 'review-store', 'candidate payload exceeds MAX_GRAPH_PAYLOAD_BYTES')
       }
-      const staged = this.deps.store.stage(req)
+      const staged = this.deps.store.stage(req, delivery)
       if (!staged.ok) {
         return log(staged.refusal.name, staged.refusal.field, staged.refusal.subject ?? reqId ?? 'review-store', staged.refusal.detail)
       }

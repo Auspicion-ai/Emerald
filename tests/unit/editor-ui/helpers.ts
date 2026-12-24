@@ -385,7 +385,8 @@ export class FakeCodeStore implements CodeStorePort {
   async approveStagedBatch(input: ApproveStagedBatchInput): Promise<Outcome<BatchReceipt>> {
     this.calls.push({ op: 'approveStagedBatch', input })
     for (const op of input.operations) {
-      try { this.assertDescriptiveTags(op.tags) } catch { return refuse('InvalidArgument', this.corr(input), { subject: input.reviewId, field: 'tags' }) }
+      const opAny = op as any
+      if (Array.isArray(opAny.tags)) { try { this.assertDescriptiveTags(opAny.tags) } catch { return refuse('InvalidArgument', this.corr(input), { subject: input.reviewId, field: 'tags' }) } }
     }
     if (this.flags.failApproveStaged) return refuse(this.flags.failApproveStaged as never, this.corr(input), { subject: input.reviewId })
     const prepared: Array<{ doc: StoredDoc; inputOp: ApproveStagedBatchInput['operations'][number]; hash: string }> = []
@@ -404,14 +405,20 @@ export class FakeCodeStore implements CodeStorePort {
       doc.revision += 1
       doc.graph = inputOp.graph
       doc.graphHash = hash
-      doc.title = inputOp.title
-      doc.tags = [...inputOp.tags]
+      const opAny = inputOp as any
+      doc.title = opAny.title ?? doc.title
+      doc.tags = opAny.tags ? [...opAny.tags] : doc.tags
       doc.contentHash = inputOp.graph.file.contentHash
       this.updateManifestEntry(doc.documentId, inputOp.graph.file.path, inputOp.graph.file.language, hash, doc.revision)
       results.push({ documentId: doc.documentId, revision: doc.revision, graphHash: hash })
       tokens.push(String(i + 1))
     }
     return ok({ results, commitTokens: tokens, cursor: String(results.length), valid: true })
+  }
+
+  async approveStagedDeletion(input: any): Promise<Outcome<any>> {
+    this.calls.push({ op: 'approveStagedDeletion', input })
+    return refuse('OperationUnsupported', this.corr(input), { subject: 'approveStagedDeletion', field: '/operation' })
   }
 
   async approvePendingFact(input: ApprovePendingFactInput): Promise<Outcome<FactView>> {

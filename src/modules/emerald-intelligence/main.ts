@@ -16,7 +16,7 @@ import {
   type Refusal
 } from '../../shared/emerald/result.js'
 import type { CodeGraphPort, CodeStorePort, FactCitation, FactView, ToolContext } from '../../shared/emerald/ports.js'
-import { evaluateAgentFenceDerivedScope, toAgentFenceReviewBinding, type AgentFenceContext, type AgentFenceScopeSnapshot } from '../../shared/emerald/agent-fence.js'
+import { evaluateAgentFenceDerivedScope, toAgentFenceReviewBinding, type AgentFenceContext } from '../../shared/emerald/agent-fence.js'
 import { isPlainObject, validateId, validateIsoUtc } from '../../shared/emerald/validate.js'
 import type { ToolCatalogPort, ToolHandler, ToolRegistration } from '../../mcp/types.js'
 import type { EmbeddingPort } from '../../shared/emerald/ports.js'
@@ -334,17 +334,11 @@ export class EmeraldIntelligenceModule {
     })
     const stageFence = activeFenceOf(input.ctx)
     let fenceBinding = undefined as ReturnType<typeof toAgentFenceReviewBinding> | undefined
-    let fenceScope: AgentFenceScopeSnapshot | undefined
     if (stageFence) {
       fenceBinding = toAgentFenceReviewBinding(stageFence)
-      fenceScope = {
-        files: [...stageFence.policies.flatMap((p) => p.files), ...(stageFence.envelope?.files ?? [])],
-        derived: [...stageFence.derived]
-      }
     }
     const built = buildFactStageRequest({
       ...(fenceBinding !== undefined ? { fence: fenceBinding } : {}),
-      ...(fenceScope !== undefined ? { fenceScope } : {}),
       projectId: input.projectId,
       wikiId: input.wikiId,
       tool: input.tool,

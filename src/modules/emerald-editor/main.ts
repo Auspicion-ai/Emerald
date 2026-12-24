@@ -35,7 +35,7 @@ import {
 import { isPlainObject, validateId, validateProjectPath } from '../../shared/emerald/validate.js'
 import type { SourceFileGraph, SymbolEntry } from '../../code-graph/schema.js'
 import { projectFencedRead, validateFencedSectionEdit, type FenceReadScope } from '../../code-graph/fence.js'
-import { evaluateAgentFenceFileScope, inactiveAgentFenceContext, toAgentFenceReviewBinding, validateAgentFencePolicySnapshot, type AgentFenceContext, type AgentFencePolicySnapshot, type AgentFenceScopeSnapshot } from '../../shared/emerald/agent-fence.js'
+import { evaluateAgentFenceFileScope, inactiveAgentFenceContext, toAgentFenceReviewBinding, validateAgentFencePolicySnapshot, type AgentFenceContext, type AgentFencePolicySnapshot } from '../../shared/emerald/agent-fence.js'
 import { readAgentFencePolicyFile } from '../../shared/emerald/agent-fence-file.js'
 import { invokeAgentScopedTool } from '../../mcp/fence-adapter.js'
 import { agentFenceSettingsSection, authorAgentFenceSettings } from './settings.js'
@@ -1104,19 +1104,11 @@ export class EmeraldEditorModule {
         }
     const stageFence = fenceOf(ctx)
     let fence: ReviewStageRequest['fence']
-    let fenceScope: AgentFenceScopeSnapshot | undefined
     if (stageFence.active) {
-      const binding = toAgentFenceReviewBinding(stageFence)
-      fence = binding
-      const files = [
-        ...stageFence.policies.flatMap((p) => p.files),
-        ...(stageFence.envelope?.files ?? [])
-      ]
-      fenceScope = { files, derived: [...stageFence.derived] }
+      fence = toAgentFenceReviewBinding(stageFence)
     }
     const request: ReviewStageRequest = {
       ...(fence !== undefined ? { fence } : {}),
-      ...(fenceScope !== undefined ? { fenceScope } : {}),
       projectId: input.projectId,
       origin: ctx.origin,
       actingAgent,
@@ -2154,7 +2146,7 @@ export class EmeraldEditorModule {
     }
     const events = ctx.events ?? this.events
     if (events) {
-      this.unsubscribeStageRequest = subscribeEvent(events, 'emerald.review.stageRequest', (payload) => this.reviewBus.onStageRequest(payload))
+      this.unsubscribeStageRequest = subscribeEvent(events, 'emerald.review.stageRequest', (payload: unknown, delivery?: unknown) => this.reviewBus.onStageRequest(payload, delivery))
       this.unsubscribeOpenFile = subscribeEvent(events, 'emerald.search.openFile', (payload) => this.handleSearchOpenFile(payload))
     }
     this.registerFenceSettings(ctx)

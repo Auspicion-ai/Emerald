@@ -305,7 +305,7 @@ describe('editor-ui module handlers', () => {
     expect(caps.ok).toBe(true)
     if (caps.ok) {
       expect(caps.value.version).toBe('1')
-      expect((caps.value.tools as unknown[]).length).toBe(22)
+      expect((caps.value.tools as unknown[]).length).toBe(34)
     }
     // search.openFile consumer
     let openedTab: unknown = null

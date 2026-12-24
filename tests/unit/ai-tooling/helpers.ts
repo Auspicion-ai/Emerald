@@ -198,6 +198,7 @@ export class FakeIntelligenceStore implements CodeStorePort {
   async commitBatch() { return refuse('NotAuthorized', { correlationId: CORR }) }
   async approveNewSourceDocument() { return refuse('NotAuthorized', { correlationId: CORR }) }
   async approveStagedBatch() { return refuse('NotAuthorized', { correlationId: CORR }) }
+  async approveStagedDeletion() { return refuse('OperationUnsupported', { correlationId: CORR }, { subject: 'approveStagedDeletion', field: '/operation' }) }
   async subscribeChanges() { return refuse('NotAuthorized', { correlationId: CORR }) }
   async writeDerivedDocument() { return refuse('NotAuthorized', { correlationId: CORR }) }
   async readDerivedDocuments() { return refuse('NotAuthorized', { correlationId: CORR }) }
@@ -415,6 +416,9 @@ export function makeIntelligenceCtx(overrides: {
       policyEnabled,
       reviewGated,
       stageRequired,
+      explicitHumanStaging: tool === 'emerald.git.import_apply',
+      allowSameHumanApproval: true,
+      appliesToActions: ['approve', 'approve-all'] as const,
       actingAgent: overrides.reviewActingAgent ?? {
         principalId: actor,
         transport,

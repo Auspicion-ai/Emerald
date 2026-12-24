@@ -77,13 +77,14 @@ function makeGateEnv(snapshot: AgentFencePolicySnapshot | null) {
   })
   const agentHandle = makeHandle('agent')
   const humanHandle = makeHandle('human')
-  const declare = (module: 'emerald-editor' | 'emerald-tests', tools: string[]) => {
+  const declare = (module: 'emerald-editor' | 'emerald-tests' | 'emerald-git', tools: string[]) => {
     const regs = tools.map((tool) => registrationFor(tool, module, async (args, c) => { calls.push(c); return ok({ tool, args }) }, { argSchema: schemaFor(tool) }))
     const out = catalog.declare({ module, tools: regs })
     if (!out.ok) throw new Error(JSON.stringify(out))
   }
   declare('emerald-editor', ['emerald.file.read_source', 'emerald.file.save'])
   declare('emerald-tests', ['emerald.tests.run'])
+  declare('emerald-git', ['emerald.git.status'])
   return { catalog, agentHandle, humanHandle, records, calls }
 }
 
@@ -155,7 +156,7 @@ describe('shared agent fence contract', () => {
     expect(isAgentFenceProjectPathWithin('tests-evil/a.ts', 'tests')).toBe(false)
     const binding = toAgentFenceReviewBinding(resolved.value)
     expect(binding.active).toBe(true)
-    expect(binding.scope?.files.length).toBeGreaterThan(0)
+    expect((binding as any).scope).toBeUndefined()
   })
 })
 
@@ -255,6 +256,8 @@ describe('mcp-contract fence gate and in-app behavior', () => {
     }
     const testsDenied = await env.catalog.invoke({ tool: 'emerald.tests.run', args: { documentId: 'doc-1' }, invocation: env.agentHandle, origin: 'mcp', correlationId: CORR })
     expect(!testsDenied.ok && testsDenied.refusal.name).toBe('AgentFenceDenied')
+    const gitDenied = await env.catalog.invoke({ tool: 'emerald.git.status', args: {}, invocation: env.agentHandle, origin: 'mcp', correlationId: CORR })
+    expect(!gitDenied.ok && gitDenied.refusal.name).toBe('AgentFenceDenied')
     expect(env.calls.length).toBe(1)
 
     const argsOverride = await env.catalog.invoke({ tool: 'emerald.file.read_source', args: { documentId: 'doc-1', fence: { files: [] } }, invocation: env.agentHandle, origin: 'mcp', correlationId: CORR } as never)

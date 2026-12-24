@@ -12,6 +12,7 @@ import {
   type ToolCatalogRow
 } from '../shared/emerald/canonical.js'
 import { validateReviewPolicy } from '../shared/emerald/review.js'
+import { GIT_RESERVED_ARG_KEYS } from '../shared/emerald/git.js'
 import { canonicalJsonString } from '../shared/emerald/canonical-json.js'
 import { ok, refuse, type CorrelationContext, type Outcome } from '../shared/emerald/result.js'
 import { isPlainObject, type FieldSpec } from '../shared/emerald/validate.js'
@@ -55,7 +56,8 @@ export const MODULE_OWNERSHIP: Readonly<Record<ModuleName, readonly string[]>> =
     'emerald.attribution.propose',
     'emerald.fact.compile'
   ],
-  'emerald-tests': ['emerald.tests.run', 'emerald.tests.latest']
+  'emerald-tests': ['emerald.tests.run', 'emerald.tests.latest'],
+  'emerald-git': ['emerald.git.status', 'emerald.git.diff', 'emerald.git.log', 'emerald.git.branches', 'emerald.git.stage', 'emerald.git.unstage', 'emerald.git.commit', 'emerald.git.checkout', 'emerald.git.export_preview', 'emerald.git.export_apply', 'emerald.git.import_preview', 'emerald.git.import_apply']
 }
 
 const OWNERSHIP_BY_TOOL = new Map<string, ModuleName>()
@@ -71,7 +73,7 @@ export const RESERVED_ARG_KEYS: ReadonlySet<string> = new Set([
   'roles', 'role', 'caller', 'principal', 'groups', 'grantedGroups', 'actor',
   'authorship', 'token', 'cookie', 'session', 'sessionId', 'capability', 'secret',
   'aiTier', 'minAiTier', 'tier', 'correlationId', 'requestId', 'action',
-  'transport', 'kind'
+  'transport', 'kind', ...GIT_RESERVED_ARG_KEYS
 ])
 const REVIEW_ONLY_ARG_KEYS = new Set([
   'reviewId', 'comment', 'bulkAction', 'filter', 'reviewIdSnapshot', 'expectedCount'
@@ -84,6 +86,9 @@ export interface DerivedEntryMeta {
   readonly allowedRoles: readonly FoundationRole[]
   readonly selfApprovalDenied: boolean
   readonly isReviewAction: boolean
+  readonly explicitHumanStaging: boolean
+  readonly allowSameHumanApproval: boolean
+  readonly appliesToActions: readonly ['approve', 'approve-all']
   readonly reviewAction?: 'approve' | 'revise' | 'reject' | 'bulk'
 }
 
@@ -206,7 +211,7 @@ const EXPECTED_REVIEW_POLICY = {
   setting: 'reviewRequired',
   configuredBy: 'operator/workspace AI permission settings (never tool args)',
   appliesToOrigins: ['llm', 'mcp'],
-  gatedTools: ['emerald.file.save', 'emerald.file.import', 'emerald.refactor.apply', 'emerald.attribution.propose', 'emerald.fact.compile'],
+  gatedTools: ['emerald.file.save', 'emerald.file.import', 'emerald.refactor.apply', 'emerald.attribution.propose', 'emerald.fact.compile', 'emerald.git.import_apply'],
   actions: ['approve', 'revise', 'reject'],
   silentWithoutComment: ['approve', 'reject'],
   alwaysNotifyAgent: ['revise'],
@@ -218,7 +223,7 @@ const EXPECTED_REVIEW_POLICY = {
     lists: 'unreviewed staged changes (LLM-driven and MCP-driven under Review Required), origin-labeled',
     bulkActions: ['approve-all', 'reject-all', 'revise-all'],
     bulkComment: 'optional shared comment per bulk action',
-    bulkApproveAtomicity: 'group by project into atomic batches; stale/conflict leaves items unchanged and listed',
+    bulkApproveAtomicity: 'non-Git refactor groups commit atomically by project; Git review items are individually atomic (modify batch approveStagedBatch, each add approveNewSourceDocument, each delete approveStagedDeletion) and never merged into one cross-item transaction; stale/conflict leaves item/group unchanged and listed and stops further groups; already committed items reported',
     emptyState: 'named empty state, no silent blank',
     filters: ['agent', 'tool', 'subdirectory', 'origin', 'targetDocument', 'status', 'timeRange', 'metadataSearch'],
     filterSemantics: { combine: 'AND', chips: true, matchCount: true, searchScope: 'review metadata only; never source text' },
@@ -245,7 +250,7 @@ const EXPECTED_REVIEW_POLICY = {
       chips: 'emerald-review-filter-chips'
     }
   },
-  designStatus: 'component-design-applied',
+  designStatus: 'component-design-applied (D-31 git management; adversarial review fixes applied)',
   events: ['emerald.review.staged', 'emerald.review.approved', 'emerald.review.rejected', 'emerald.review.revise', 'emerald.review.comment', 'emerald.review.stageRequest', 'emerald.review.stageReply'],
   reviewActions: {
     tools: ['emerald.review.approve', 'emerald.review.revise', 'emerald.review.reject', 'emerald.review.bulk'],
@@ -298,7 +303,14 @@ const EXPECTED_REVIEW_POLICY = {
   stagingTransport: 'event-bus (correlated request/reply)',
   approvalCommitter: 'editor-ui review action handler -> gnosis-store approveStagedBatch (sole staged approval path; RC registers no committer)',
   reviewEventTypes: { stageRequest: 'emerald.review.stageRequest', stageReply: 'emerald.review.stageReply' },
-  runtimeEnabledField: 'enabled (optional operator snapshot boolean; absent = enabled)'
+  runtimeEnabledField: 'enabled (optional operator snapshot boolean; absent = enabled)',
+  explicitHumanStaging: {
+    tools: ['emerald.git.import_apply'],
+    allowSameHumanApproval: true,
+    appliesToActions: ['approve', 'approve-all'],
+    provenance: 'only trusted human window-admin origin/staging metadata verified by editor-ui; forged/untrusted producer or agent/LLM/MCP origin refused; bulk approve-all evaluates self-approval per item and never widens',
+    note: 'Git sync import is always staged; a human window admin may approve their own staged human-origin Git import for approve or per-item approve-all; agent/LLM/MCP self-approval remains denied'
+  }
 }
 
 export function validateReviewPolicyCandidate(policy: unknown, ctx: CorrelationContext): Outcome<true> {
@@ -321,7 +333,7 @@ export function validateReviewPolicyCandidate(policy: unknown, ctx: CorrelationC
     return fail('/reviewPolicy', 'reviewPolicy is not canonical JSON')
   }
   if (actualJson !== expectedJson) return fail('/reviewPolicy', 'reviewPolicy drifted from independent expected contract')
-  if (!eq((policy as any).gatedTools, ['emerald.file.save', 'emerald.file.import', 'emerald.refactor.apply', 'emerald.attribution.propose', 'emerald.fact.compile'])) {
+  if (!eq((policy as any).gatedTools, ['emerald.file.save', 'emerald.file.import', 'emerald.refactor.apply', 'emerald.attribution.propose', 'emerald.fact.compile', 'emerald.git.import_apply'])) {
     return fail('/reviewPolicy/gatedTools', 'gated tool set drift')
   }
   void PENDING_STORE
@@ -337,6 +349,12 @@ export function validateCanonicalReviewPolicy(ctx: CorrelationContext): Outcome<
 export function validateCanonicalCatalog(ctx: CorrelationContext, layout: LayoutIntegrity): Outcome<true> {
   const policyCheck = validateCanonicalReviewPolicy(ctx)
   if (!policyCheck.ok) return policyCheck
+  const explicitTools = (REVIEW_POLICY as any).explicitHumanStaging?.tools as readonly string[] | undefined
+  if (!Array.isArray(explicitTools)) return refuse('SchemaMismatch', ctx, { subject: 'canonical.reviewPolicy.explicitHumanStaging', field: '/reviewPolicy/explicitHumanStaging', detail: 'explicitHumanStaging.tools missing' })
+  for (const t of explicitTools) {
+    const row = TOOL_BY_NAME.get(t)
+    if (!row || row.reviewGated !== true || row.mutates !== true) return refuse('SchemaMismatch', ctx, { subject: t, field: '/explicitHumanStaging', detail: 'explicit human staging tool must be canonical gated mutating tool' })
+  }
   for (const row of TOOL_CATALOG) {
     if (typeof row.name !== 'string' || !row.name.startsWith('emerald.')) {
       return refuse('SchemaMismatch', ctx, { subject: 'canonical.toolCatalog', field: '/toolCatalog/name', detail: 'canonical tool name malformed' })
@@ -412,19 +430,27 @@ export function deriveEntryMeta(row: ToolCatalogRow, ctx: CorrelationContext): O
       allowedRoles: [...(REVIEW_POLICY.reviewActions.allowedRoles as readonly FoundationRole[])],
       selfApprovalDenied: true,
       isReviewAction: true,
-      reviewAction
+      reviewAction,
+      explicitHumanStaging: false,
+      allowSameHumanApproval: false,
+      appliesToActions: ['approve', 'approve-all']
     })
   }
   if (reviewGated && row.mutates !== true) {
     return refuse('SchemaMismatch', ctx, { subject: row.name, field: '/mutates', detail: 'review-gated tool must be mutating' })
   }
+  const explicit = (REVIEW_POLICY as any).explicitHumanStaging as { tools: readonly string[]; allowSameHumanApproval: boolean; appliesToActions: readonly ['approve', 'approve-all'] }
+  const explicitHumanStaging = Array.isArray(explicit?.tools) && explicit.tools.includes(row.name)
   return ok({
     reviewGated,
     mcpExposed: true,
     allowedTransports: ['stdio', 'http', 'window'],
     allowedRoles: ['guest', 'user', 'admin'],
     selfApprovalDenied: false,
-    isReviewAction: false
+    isReviewAction: false,
+    explicitHumanStaging,
+    allowSameHumanApproval: explicitHumanStaging ? explicit.allowSameHumanApproval === true : false,
+    appliesToActions: ['approve', 'approve-all']
   })
 }
 
@@ -449,7 +475,7 @@ export function validateEntryAgainstCanonical(entry: CatalogEntry, ctx: Correlat
   if (entry.group !== row.group || entry.mutates !== row.mutates || entry.uiAction !== row.uiAction || entry.minAiTier !== row.minAiTier) {
     return refuse('SchemaMismatch', ctx, { subject: entry.tool, field: '/metadata', detail: 'registered entry metadata conflicts with canonical tool metadata' })
   }
-  if (entry.reviewGated !== meta.value.reviewGated || entry.mcpExposed !== meta.value.mcpExposed ||
+  if (entry.reviewGated !== meta.value.reviewGated || entry.explicitHumanStaging !== meta.value.explicitHumanStaging || entry.mcpExposed !== meta.value.mcpExposed ||
       entry.selfApprovalDenied !== meta.value.selfApprovalDenied ||
       !sameArray(entry.allowedTransports, meta.value.allowedTransports) || !sameArray(entry.allowedRoles, meta.value.allowedRoles)) {
     return refuse('SchemaMismatch', ctx, { subject: entry.tool, field: '/reviewMetadata', detail: 'registered entry review metadata conflicts with canonical reviewPolicy' })
@@ -536,7 +562,8 @@ function validateArgKey(key: string, tool: string, ctx: CorrelationContext, pare
     return refuse('SchemaMismatch', ctx, { subject: tool, field: `${parent}/<redacted-key>`, detail: 'argSchema key grammar invalid' })
   }
   const reviewFilterOrigin = key === 'origin' && tool === 'emerald.review.bulk' && parent === '/argSchema/filter'
-  if (RESERVED_ARG_KEYS.has(key) && !(key === 'kind' && (!isRoot || tool === 'emerald.symbol.find')) && !reviewFilterOrigin) {
+  const reviewBulkFilter = key === 'filter' && tool === 'emerald.review.bulk' && isRoot
+  if (RESERVED_ARG_KEYS.has(key) && !(key === 'kind' && (!isRoot || tool === 'emerald.symbol.find')) && !reviewFilterOrigin && !reviewBulkFilter) {
     return refuse('SchemaMismatch', ctx, { subject: tool, field: `${parent}/${key}`, detail: 'argSchema declares reserved authority/context/provenance key' })
   }
   if (REVIEW_ONLY_ARG_KEYS.has(key)) {
@@ -628,6 +655,7 @@ export function metadataSummary(entry: CatalogEntry): CatalogEntrySummary {
     uiAction: entry.uiAction,
     minAiTier: entry.minAiTier,
     reviewGated: entry.reviewGated,
+    explicitHumanStaging: entry.explicitHumanStaging,
     mcpExposed: entry.mcpExposed,
     allowedTransports: entry.allowedTransports,
     allowedRoles: entry.allowedRoles,

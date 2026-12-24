@@ -7,8 +7,10 @@ import type {
   Outcome
 } from './result.js'
 import type { ReviewActingAgent } from './review.js'
-import type { AgentFenceContext, AgentFencePolicySnapshot, AgentFenceRequestEnvelope, AgentFenceReviewBinding, AgentFenceScopeSnapshot } from './agent-fence.js'
-export type { AgentFenceContext, AgentFencePolicySnapshot, AgentFenceRequestEnvelope, AgentFenceReviewBinding, AgentFenceScopeSnapshot } from './agent-fence.js'
+import type { AgentFenceContext, AgentFencePolicySnapshot, AgentFenceRequestEnvelope, AgentFenceReviewBinding } from './agent-fence.js'
+export type { AgentFenceContext, AgentFencePolicySnapshot, AgentFenceRequestEnvelope, AgentFenceReviewBinding } from './agent-fence.js'
+import type { ApproveStagedDeletionInput, StagedDeletionReceipt } from './git.js'
+export type { ApproveStagedDeletionInput, StagedDeletionReceipt } from './git.js'
 export type { GraphNodeKind, OntologyNodeType, GnosisBaseNodeKind } from './canonical.js'
 export type { OntologyAssignment } from './graph.js'
 
@@ -114,12 +116,22 @@ export interface NewSourceDocumentReceipt {
   readonly manifestRevision: number
   readonly status: 'created' | 'reconciled'
 }
-export interface StagedBatchApprovalOperation extends BatchOperation {
+export interface RefactorStagedBatchApprovalOperation extends BatchOperation {
   readonly expectedGraphHash: string
 }
-export interface ApproveStagedBatchInput extends ReviewApprovalBase {
-  readonly operations: readonly StagedBatchApprovalOperation[]
+export interface GitModifyStagedBatchApprovalOperation {
+  readonly projectId: string
+  readonly path: string
+  readonly documentId: string
+  readonly baseRevision: number
+  readonly graph: SourceFileGraph
+  readonly expectedGraphHash: string
+  readonly candidateGraphHash: string
 }
+export type StagedBatchApprovalOperation = RefactorStagedBatchApprovalOperation | GitModifyStagedBatchApprovalOperation
+export type ApproveStagedBatchInput =
+  | (ReviewApprovalBase & { readonly candidateKind?: 'refactor-cascade'; readonly operations: readonly RefactorStagedBatchApprovalOperation[] })
+  | (ReviewApprovalBase & { readonly candidateKind: 'git-import-modify'; readonly operations: readonly GitModifyStagedBatchApprovalOperation[] })
 export interface ApprovePendingFactInput extends ReviewApprovalBase {
   readonly wikiId: string
   readonly documentId: string
@@ -242,6 +254,7 @@ export interface CodeStorePort {
   commitBatch(input: CommitBatchInput): Promise<Outcome<BatchReceipt>>
   approveNewSourceDocument(input: ApproveNewSourceDocumentInput): Promise<Outcome<NewSourceDocumentReceipt>>
   approveStagedBatch(input: ApproveStagedBatchInput): Promise<Outcome<BatchReceipt>>
+  approveStagedDeletion(input: ApproveStagedDeletionInput): Promise<Outcome<StagedDeletionReceipt>>
   approvePendingFact(input: ApprovePendingFactInput): Promise<Outcome<FactView>>
   subscribeChanges(input: SubscribeInput): Promise<Outcome<ChangeBatch>>
   query(input: StoreQueryInput): Promise<Outcome<StoreQueryResult>>
@@ -529,6 +542,9 @@ export interface ReviewGateMetadata {
   readonly reviewGated: boolean
   readonly stageRequired: boolean
   readonly actingAgent: ReviewActingAgent
+  readonly explicitHumanStaging: boolean
+  readonly allowSameHumanApproval: boolean
+  readonly appliesToActions: readonly ['approve', 'approve-all']
 }
 export interface ToolContext {
   readonly principal: string
@@ -541,6 +557,7 @@ export interface ToolContext {
   readonly origin: ChangeOrigin
   readonly review: ReviewGateMetadata
   readonly fence?: AgentFenceContext
+  readonly invocation: InvocationHandle
   readonly correlationId: string
   readonly requestId?: string
   readonly tool: string
@@ -578,6 +595,7 @@ export interface ToolGate {
   readonly origin: ChangeOrigin
   readonly review: ReviewGateMetadata
   readonly fence?: AgentFenceContext
+  readonly invocation: InvocationHandle
   readonly correlationId: string
   readonly requestId?: string
   readonly normalizedArgs: Readonly<Record<string, unknown>>

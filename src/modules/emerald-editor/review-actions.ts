@@ -28,7 +28,7 @@ import {
   type TrustedCallerContext
 } from '../../shared/emerald/review.js'
 import { isPlainObject } from '../../shared/emerald/validate.js'
-import { resolveAgentFenceContext, type AgentFencePolicySnapshot } from '../../shared/emerald/agent-fence.js'
+import { resolveAgentFenceContext, type AgentFencePolicySnapshot, requireAgentFenceReviewCurrent } from '../../shared/emerald/agent-fence.js'
 import type { CodeGraphPort, CodeStorePort, ToolContext } from '../../shared/emerald/ports.js'
 import { emitEvent, isLogSink, type EventBus, type LimitOverrides, type RefusalLogger } from './events.js'
 import type { ReviewStore } from './review-store.js'
@@ -59,9 +59,7 @@ export type AgentFeedbackSink =
   | { readonly send?: (feedback: ReviewAgentFeedback) => unknown }
   | ((feedback: ReviewAgentFeedback) => unknown)
 
-export interface EditorActionContext extends ToolContext {
-  readonly invocation?: InvocationHandle
-}
+export interface EditorActionContext extends ToolContext {}
 
 export interface ReviewActionsDeps {
   readonly store: ReviewStore
@@ -921,9 +919,8 @@ export class ReviewActions {
     if (!resolved.ok) return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/fence', detail: 'agent fence current policy unavailable or invalid' })
     const cur = resolved.value
     if (!cur.active) return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/fence', detail: 'agent fence revoked or inactive' })
-    if (cur.policyId !== review.fence.policyId || cur.policyVersion !== review.fence.policyVersion || cur.policyDigest !== review.fence.policyDigest || cur.principalId !== review.fence.principalId) {
-      return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/fence', detail: 'agent fence changed or revoked' })
-    }
+    const current = requireAgentFenceReviewCurrent(review.fence, cur, ctx)
+    if (!current.ok) return refuse('ConflictError', ctx, { subject: review.reviewId, field: '/fence', detail: current.refusal.detail ?? 'agent fence changed or revoked' })
     return ok(true)
   }
 

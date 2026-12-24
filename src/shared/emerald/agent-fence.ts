@@ -76,10 +76,6 @@ export interface AgentFenceIdentity {
   origin?: ChangeOrigin
   transport?: string
 }
-export interface AgentFenceScopeSnapshot {
-  files: readonly AgentFenceFileRule[]
-  derived: readonly AgentFenceDerivedRule[]
-}
 export interface AgentFenceContext {
   readonly active: boolean
   readonly strict: boolean
@@ -103,7 +99,6 @@ export interface AgentFenceReviewBinding {
   principalId?: string
   requestScoped: boolean
   requestDigest?: string
-  scope?: AgentFenceScopeSnapshot
 }
 export interface AgentFenceAnchorResolution {
   status: 'resolved' | 'missing' | 'ambiguous' | 'mismatch' | 'stale'
@@ -133,8 +128,7 @@ const WRITE_KEYS: Record<string, readonly string[]> = {
 }
 const ENVELOPE_KEYS = new Set(['schema', 'files', 'derived', 'requestId'])
 const CONTEXT_KEYS = new Set(['active', 'strict', 'policyId', 'policyVersion', 'policyDigest', 'requestDigest', 'fenceDigest', 'principalId', 'requestScoped', 'policies', 'envelope', 'derived'])
-const BINDING_KEYS = new Set(['active', 'policyId', 'policyVersion', 'policyDigest', 'fenceDigest', 'principalId', 'requestScoped', 'requestDigest', 'scope'])
-const SCOPE_KEYS = new Set(['files', 'derived'])
+const BINDING_KEYS = new Set(['active', 'policyId', 'policyVersion', 'policyDigest', 'fenceDigest', 'principalId', 'requestScoped', 'requestDigest'])
 const HEX64 = /^[a-f0-9]{64}$/
 const NODE_ID = /^l:[1-9][0-9]{0,8}$/
 const OPAQUE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
@@ -833,11 +827,6 @@ export function evaluateAgentFenceWholeProjectRead(context: AgentFenceContext, p
 
 export function toAgentFenceReviewBinding(context: AgentFenceContext): AgentFenceReviewBinding {
   if (!context.active) return { active: false, requestScoped: false }
-  const files: AgentFenceFileRule[] = [
-    ...context.policies.flatMap((p) => p.files),
-    ...(context.envelope?.files ?? [])
-  ]
-  const derived: readonly AgentFenceDerivedRule[] = context.derived
   return deepFreeze({
     active: true,
     ...(context.policyId !== undefined ? { policyId: context.policyId } : {}),
@@ -846,8 +835,7 @@ export function toAgentFenceReviewBinding(context: AgentFenceContext): AgentFenc
     ...(context.fenceDigest !== undefined ? { fenceDigest: context.fenceDigest } : {}),
     ...(context.principalId !== undefined ? { principalId: context.principalId } : {}),
     requestScoped: context.requestScoped,
-    ...(context.requestDigest !== undefined ? { requestDigest: context.requestDigest } : {}),
-    scope: { files, derived: [...derived] }
+    ...(context.requestDigest !== undefined ? { requestDigest: context.requestDigest } : {})
   } as AgentFenceReviewBinding)
 }
 
@@ -864,10 +852,6 @@ export function validateAgentFenceReviewBinding(value: unknown, ctx: Correlation
     if (value.principalId === undefined || typeof value.principalId !== 'string' || value.principalId.length === 0) return refuse('InvalidArgument', ctx, { field: '/fence/principalId' })
     if (value.fenceDigest === undefined) return refuse('MissingField', ctx, { field: '/fence/fenceDigest' })
     if (value.requestScoped && value.requestDigest === undefined) return refuse('MissingField', ctx, { field: '/fence/requestDigest' })
-    if (!isPlainObject(value.scope)) return refuse('MissingField', ctx, { field: '/fence/scope' })
-    const sc = closed(value.scope, SCOPE_KEYS, ctx, '/fence/scope')
-    if (!sc.ok) return sc as Outcome<never>
-    if (!Array.isArray(value.scope.files) || !Array.isArray(value.scope.derived)) return refuse('InvalidArgument', ctx, { field: '/fence/scope' })
   }
   return ok(deepFreeze(value as unknown as AgentFenceReviewBinding))
 }

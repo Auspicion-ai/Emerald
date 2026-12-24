@@ -171,6 +171,10 @@ export function validateModuleDeclaration(
         return fail(ctx, 'SchemaMismatch', { subject: tool, field: `/tools/${i}/reviewGated`, detail: 'reviewGated conflicts with canonical reviewPolicy metadata' })
       }
     }
+    if (raw.explicitHumanStaging !== undefined) {
+      if (typeof raw.explicitHumanStaging !== 'boolean') return fail(ctx, 'InvalidArgument', { subject: tool, field: `/tools/${i}/explicitHumanStaging`, detail: 'expected boolean' })
+      if (raw.explicitHumanStaging !== meta.value.explicitHumanStaging) return fail(ctx, 'SchemaMismatch', { subject: tool, field: `/tools/${i}/explicitHumanStaging`, detail: 'explicitHumanStaging conflicts with canonical reviewPolicy metadata' })
+    }
     const argSchema = validateArgSchema(raw.argSchema, tool, ctx)
     if (!argSchema.ok) {
       return fail(ctx, 'SchemaMismatch', {
@@ -192,6 +196,7 @@ export function validateModuleDeclaration(
       uiAction: raw.uiAction as string | null,
       minAiTier: raw.minAiTier as AiTier | null,
       reviewGated: meta.value.reviewGated,
+      explicitHumanStaging: meta.value.explicitHumanStaging,
       mcpExposed: meta.value.mcpExposed,
       allowedTransports: [...meta.value.allowedTransports] as TransportKind[],
       allowedRoles: [...meta.value.allowedRoles] as FoundationRole[],

@@ -9,8 +9,8 @@ export interface EventBus {
   emit?(name: string, data: unknown, opts?: { readonly quiet?: boolean }): unknown
   publish?(name: string, data: unknown, opts?: { readonly quiet?: boolean }): unknown
   dispatch?(name: string, data: unknown, opts?: { readonly quiet?: boolean }): unknown
-  on?(name: string, handler: (payload: unknown) => unknown): unknown
-  subscribe?(name: string, handler: (payload: unknown) => unknown): unknown
+  on?(name: string, handler: (payload: unknown, ...args: any[]) => unknown): unknown
+  subscribe?(name: string, handler: (payload: unknown, ...args: any[]) => unknown): unknown
 }
 
 export type RefusalLogger = LogSink | { readonly write: (record: LogRecord) => void }
@@ -42,7 +42,7 @@ export function emitEvent(
 export function subscribeEvent(
   events: EventBus | undefined,
   name: string,
-  handler: (payload: unknown) => unknown
+  handler: (payload: unknown, ...args: any[]) => unknown
 ): (() => void) | void {
   if (!events) return undefined
   try {

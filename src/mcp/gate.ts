@@ -384,6 +384,9 @@ export function buildGate(
   if (fence.active && (tool === 'emerald.tests.run' || tool === 'emerald.tests.latest')) {
     return fail({ name: 'AgentFenceDenied', subject: tool, field: 'fence', detail: 'fenced agent test tools are default-denied' })
   }
+  if (fence.active && tool.startsWith('emerald.git.')) {
+    return fail({ name: 'AgentFenceDenied', subject: tool, field: 'fence', detail: 'fenced agent Git tools are default-denied' })
+  }
 
   const gate: ToolGate = deepFreeze({
     tool,

@@ -3,6 +3,8 @@ import type { LogSink } from '../shared/emerald/log.js'
 import type { AiTier } from '../shared/emerald/ai-tier.js'
 import type { ClosedSchema } from '../shared/emerald/validate.js'
 import type { ReviewActingAgent } from '../shared/emerald/review.js'
+import type { ReviewGateMetadata } from '../shared/emerald/ports.js'
+export type { ReviewGateMetadata } from '../shared/emerald/ports.js'
 import type { AgentFenceContext, AgentFencePolicySnapshot, AgentFenceRequestEnvelope } from '../shared/emerald/agent-fence.js'
 export type { AgentFenceContext, AgentFencePolicySnapshot, AgentFenceRequestEnvelope } from '../shared/emerald/agent-fence.js'
 
@@ -33,20 +35,20 @@ export type { AiTier } from '../shared/emerald/ai-tier.js'
 
 export const FOUNDATION_ROLES: readonly FoundationRole[] = ['guest', 'user', 'admin']
 export const TRANSPORT_KINDS: readonly TransportKind[] = ['stdio', 'http', 'window']
-export const MODULE_NAMES: readonly ModuleName[] = ['emerald-editor', 'emerald-refactor', 'emerald-intelligence', 'emerald-tests']
+export const MODULE_NAMES: readonly ModuleName[] = ['emerald-editor', 'emerald-refactor', 'emerald-intelligence', 'emerald-tests', 'emerald-git']
 export const TOOL_GROUPS: readonly ToolGroup[] = [
   'read', 'dispatch', 'graph', 'code', 'module', 'data',
-  'emerald-edit', 'emerald-refactor', 'emerald-intelligence', 'emerald-tests', 'emerald-review'
+  'emerald-edit', 'emerald-refactor', 'emerald-intelligence', 'emerald-tests', 'emerald-review', 'emerald-git'
 ]
 
 export type FoundationRole = 'guest' | 'user' | 'admin'
 export type TransportKind = 'stdio' | 'http' | 'window'
 export type Authorship = 'Agent' | 'Operator' | 'User'
-export type ModuleName = 'emerald-editor' | 'emerald-refactor' | 'emerald-intelligence' | 'emerald-tests'
+export type ModuleName = 'emerald-editor' | 'emerald-refactor' | 'emerald-intelligence' | 'emerald-tests' | 'emerald-git'
 export type ToolGroup =
   | 'read' | 'dispatch' | 'graph' | 'code' | 'module' | 'data'
   | 'emerald-edit' | 'emerald-refactor' | 'emerald-intelligence' | 'emerald-tests'
-  | 'emerald-review'
+  | 'emerald-review' | 'emerald-git'
 
 export interface Principal {
   readonly actorId: string
@@ -67,13 +69,6 @@ export interface PrincipalResolver {
   trustedLlmLineage?(handle: InvocationHandle, ctx: { tool: string; uiAction?: string }): boolean | Outcome<boolean>
 }
 
-export interface ReviewGateMetadata {
-  readonly policyEnabled: boolean
-  readonly reviewGated: boolean
-  readonly stageRequired: boolean
-  readonly actingAgent: ReviewActingAgent
-}
-
 export type ToolHandler = (args: Readonly<Record<string, unknown>>, ctx: ToolContext) => Promise<Outcome<unknown>> | Outcome<unknown>
 export type ToolPostCondition = (args: Readonly<Record<string, unknown>>, result: unknown, ctx: ToolContext) => Outcome<void> | Promise<Outcome<void>>
 
@@ -86,6 +81,7 @@ export interface CatalogEntry {
   readonly uiAction: string | null
   readonly minAiTier: AiTier | null
   readonly reviewGated: boolean
+  readonly explicitHumanStaging: boolean
   readonly mcpExposed: boolean
   readonly allowedTransports: readonly TransportKind[]
   readonly allowedRoles: readonly FoundationRole[]
@@ -105,6 +101,7 @@ export interface ToolRegistration {
   readonly uiAction: string | null
   readonly minAiTier: AiTier | null
   readonly reviewGated?: boolean
+  readonly explicitHumanStaging?: boolean
   readonly argSchema: ClosedSchema
   readonly handler: ToolHandler
   readonly postCondition?: ToolPostCondition

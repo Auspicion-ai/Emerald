@@ -551,6 +551,9 @@ export function makeFakeCodeStore(seedInput: unknown, context: HarnessContext): 
       if (!receipt.ok) return receipt
       return ok(receipt.value)
     },
+    async approveStagedDeletion(input: any) {
+      return refuse('OperationUnsupported', { correlationId: input?.correlationId ?? 'unknown' }, { subject: 'approveStagedDeletion', field: '/operation' })
+    },
     async approvePendingFact(input: ApprovePendingFactInput) {
       const failure = maybeFail('approvePendingFact')
       if (failure) return failure
@@ -907,6 +910,7 @@ export function makeFakeToolCatalog(seedInput: unknown, context: HarnessContext)
           uiAction: row.uiAction,
           minAiTier: (isReview ? null : row.minAiTier) as any,
           reviewGated: isReview ? false : row.reviewGated,
+          explicitHumanStaging: ((REVIEW_POLICY as any).explicitHumanStaging?.tools as readonly string[] | undefined)?.includes(tool as string) === true,
           mcpExposed: !isReview,
           allowedTransports: isReview ? [...(REVIEW_POLICY.reviewActions.allowedTransports as readonly string[])] : ['stdio', 'http', 'window'],
           allowedRoles: isReview ? [...(REVIEW_POLICY.reviewActions.allowedRoles as readonly string[])] : ['guest', 'user', 'admin'],
@@ -990,7 +994,10 @@ export function makeFakeToolCatalog(seedInput: unknown, context: HarnessContext)
           policyEnabled: principal.reviewRequired === true,
           reviewGated: isReviewTool ? false : row.reviewGated,
           stageRequired: isReviewTool ? false : stageRequired,
-          actingAgent: { principalId: principal.actorId, transport: principal.transport, tool: input.tool, correlationId: input.correlationId ?? ctx.correlationId }
+          actingAgent: { principalId: principal.actorId, transport: principal.transport, tool: input.tool, correlationId: input.correlationId ?? ctx.correlationId },
+          explicitHumanStaging: ((REVIEW_POLICY as any).explicitHumanStaging?.tools as readonly string[] | undefined)?.includes(input.tool) === true,
+          allowSameHumanApproval: (REVIEW_POLICY as any).explicitHumanStaging?.allowSameHumanApproval === true,
+          appliesToActions: ['approve', 'approve-all'] as const
         },
         correlationId: input.correlationId ?? ctx.correlationId,
         ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),

@@ -5,20 +5,10 @@ import { limitValue } from '../shared/emerald/canonical.js'
 import { ok, refuse, type CorrelationContext, type Outcome } from '../shared/emerald/result.js'
 import { isPlainObject, validateId, validateProjectPath } from '../shared/emerald/validate.js'
 import type { FsDeps, ImportFileBytes, ImportFileRef, ReadImportInput, ScanInput } from './schema.js'
-
-const LANGUAGE_BY_EXT: Record<string, string> = {
-  '.ts': 'typescript',
-  '.tsx': 'typescript',
-  '.mts': 'typescript',
-  '.cts': 'typescript',
-  '.js': 'javascript',
-  '.jsx': 'javascript',
-  '.mjs': 'javascript',
-  '.cjs': 'javascript'
-}
+import { resolveLanguageForProjectPath } from './language.js'
 
 function languageForPath(p: string): string | undefined {
-  return LANGUAGE_BY_EXT[path.extname(p).toLowerCase()]
+  return resolveLanguageForProjectPath(p)
 }
 
 function insideRoot(rootReal: string, targetReal: string): boolean {
@@ -156,7 +146,7 @@ export async function scanImportRoot(input: unknown, deps: FsDeps = {}): Promise
         }
         if (!lst.isFile()) continue
         const ext = path.extname(name).toLowerCase()
-        if (allowedExt.size > 0 ? !allowedExt.has(ext) : !(ext in LANGUAGE_BY_EXT)) continue
+        if (allowedExt.size > 0 ? !allowedExt.has(ext) : resolveLanguageForProjectPath(name) === undefined) continue
         const language = languageForPath(rel)
         if (!language) continue
         if (lst.size > limitValue('MAX_SOURCE_FILE_BYTES')) {

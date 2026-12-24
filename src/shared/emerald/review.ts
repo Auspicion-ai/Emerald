@@ -14,12 +14,29 @@ import { canonicalJsonString, parseJsonStrict } from './canonical-json.js'
 import { redactDetail } from './log.js'
 import {
   isPlainObject,
+  validateId,
   validateIsoUtc,
   validateProjectPath
 } from './validate.js'
 import { ok, refuse, type ChangeOrigin, type CorrelationContext, type Outcome, type Refusal } from './result.js'
-import { validateAgentFenceReviewBinding, type AgentFenceReviewBinding, type AgentFenceScopeSnapshot } from './agent-fence.js'
-export type { AgentFenceReviewBinding, AgentFenceScopeSnapshot } from './agent-fence.js'
+import { agentFenceReviewBindingsEqual, validateAgentFenceReviewBinding, type AgentFenceReviewBinding } from './agent-fence.js'
+import { createHash } from 'node:crypto'
+import {
+  GIT_ABSENT_GRAPH_HASH,
+  GIT_AUTHORITY_TAG_RULE,
+  GIT_PENDING_DOCUMENT_ID_FORMULA,
+  GIT_PENDING_DOCUMENT_ID_PREFIX,
+  gitPendingDocumentId,
+  isReservedGitAuthorityTag,
+  validateGitProfileId,
+  validateGitWorktreePath,
+  type GitImportAddCandidate,
+  type GitImportDeleteCandidate,
+  type GitImportModifyCandidate,
+  type GitReviewCandidate
+} from './git.js'
+export type { AgentFenceReviewBinding } from './agent-fence.js'
+export type { GitReviewCandidate, GitImportModifyCandidate, GitImportAddCandidate, GitImportDeleteCandidate } from './git.js'
 
 export type PendingReviewStatus = 'pending' | 'approved' | 'rejected' | 'revise-requested' | 'stale'
 export type ReviewAction = 'approve' | 'revise' | 'reject'
@@ -41,6 +58,7 @@ export const REVIEW_STAGE_EVENT_NAMES: readonly ReviewStageEventName[] = [
 
 export interface ReviewHighlightRange { startLine: number; endLine: number }
 export interface ReviewHighlight { documentId: string; path?: string; ranges: ReviewHighlightRange[] }
+export type ReviewTargetChangeKind = 'modify' | 'add' | 'delete'
 export interface ReviewTarget {
   documentId: string
   path?: string
@@ -49,6 +67,8 @@ export interface ReviewTarget {
   candidateGraphHash: string
   highlightRanges: ReviewHighlightRange[]
   priorState: 'existing' | 'absent'
+  changeKind?: ReviewTargetChangeKind
+  manifestBaseRevision?: number
 }
 export interface ReviewActingAgent { principalId: string; transport: string; tool: string; correlationId: string }
 export interface PendingReview {
@@ -62,7 +82,6 @@ export interface PendingReview {
   expiresAt: string
   status: PendingReviewStatus
   fence?: AgentFenceReviewBinding
-  fenceScope?: AgentFenceScopeSnapshot
 }
 export interface ReviewStageResult { status: 'review-required'; reviewId: string; highlights: ReviewHighlight[]; targets: ReviewTarget[] }
 export interface ReviewStageRequest {
@@ -76,7 +95,6 @@ export interface ReviewStageRequest {
   correlationId: string
   requestId?: string
   fence?: AgentFenceReviewBinding
-  fenceScope?: AgentFenceScopeSnapshot
 }
 export interface ReviewStageSuccessReply {
   ok: true
@@ -96,6 +114,49 @@ export interface ReviewStageRefusalReply {
   requestId?: string
 }
 export type ReviewStageReply = ReviewStageSuccessReply | ReviewStageRefusalReply
+export interface ReviewStageDelivery {
+  readonly producerModule: string
+  readonly principalId: string
+  readonly transport: string
+  readonly principalKind: 'human' | 'agent'
+  readonly roles: readonly string[]
+  readonly sessionId?: string
+  readonly origin: ChangeOrigin
+  readonly verified: true
+}
+export type GitReviewCandidateKind = 'git-import-modify' | 'git-import-add' | 'git-import-delete'
+export const GIT_REVIEW_CANDIDATE_KINDS: readonly ['git-import-modify', 'git-import-add', 'git-import-delete'] = ['git-import-modify', 'git-import-add', 'git-import-delete']
+export const EXPLICIT_HUMAN_STAGING_TOOLS: readonly string[] = (REVIEW_POLICY as any).explicitHumanStaging?.tools ?? ['emerald.git.import_apply']
+export const ALLOW_SAME_HUMAN_APPROVAL: boolean = (REVIEW_POLICY as any).explicitHumanStaging?.allowSameHumanApproval === true
+export const REVIEW_SELF_APPROVAL_DENIED = true
+export interface GitImportStageItemResult {
+  readonly candidateKind: GitReviewCandidateKind
+  readonly paths: readonly string[]
+  readonly status: 'review-required'
+  readonly reviewId: string
+  readonly highlights: ReviewHighlight[]
+  readonly targets: ReviewTarget[]
+  readonly expiresAt: string
+}
+export interface GitImportStageResult {
+  readonly status: 'review-required'
+  readonly profileId: string
+  readonly projectId: string
+  readonly items: readonly GitImportStageItemResult[]
+  readonly stagedCount: number
+  readonly zeroAuthorityMutation: true
+  readonly correlationId: string
+  readonly requestId?: string
+}
+export interface ReviewSelfApprovalInput {
+  readonly reviewOrigin: ChangeOrigin
+  readonly action: ReviewAction | ReviewBulkAction
+  readonly tool: string
+  readonly candidateKind: GitReviewCandidateKind | null
+  readonly actingAgentPrincipalId: string
+  readonly actingAgentKind: 'human' | 'agent'
+  readonly delivery: ReviewStageDelivery
+}
 export interface ReviewFilter {
   agent?: string
   tool?: string
@@ -204,6 +265,13 @@ export interface ReviewPolicy {
   stagingTransport: 'event-bus (correlated request/reply)'
   approvalCommitter: string
   reviewEventTypes: { stageRequest: 'emerald.review.stageRequest'; stageReply: 'emerald.review.stageReply' }
+  explicitHumanStaging: {
+    tools: readonly ['emerald.git.import_apply']
+    allowSameHumanApproval: true
+    appliesToActions: readonly ['approve', 'approve-all']
+    provenance: string
+    note: string
+  }
   events: readonly ReviewEventName[]
   designStatus: string
   enabled?: boolean
@@ -369,6 +437,8 @@ export function shouldStageForReview(
   if (!Array.isArray(policy.appliesToOrigins) || !Array.isArray(policy.gatedTools)) {
     return refuse('SchemaMismatch', ctx, { subject: 'canonical.reviewPolicy', field: '/policy' })
   }
+  const explicit = (REVIEW_POLICY as any).explicitHumanStaging?.tools as readonly string[] | undefined
+  if (Array.isArray(explicit) && explicit.includes(tool) && tool === 'emerald.git.import_apply') return ok(true)
   if (policy.enabled === false) return ok(false)
   if (!policy.appliesToOrigins.includes(origin as 'llm' | 'mcp')) return ok(false)
   if (!policy.gatedTools.includes(tool)) return ok(false)
@@ -408,7 +478,7 @@ export function validateReviewId(value: unknown, ctx: CorrelationContext): Outco
 export function validateReviewTarget(value: unknown, ctx: CorrelationContext, prefix = '/target'): Outcome<ReviewTarget> {
   if (!isPlainObject(value)) return refuse('InvalidArgument', ctx, { field: prefix, detail: 'expected target object' })
   const allowed = new Set([
-    'documentId', 'path', 'baseRevision', 'graphHash', 'candidateGraphHash', 'highlightRanges', 'priorState'
+    'documentId', 'path', 'baseRevision', 'graphHash', 'candidateGraphHash', 'highlightRanges', 'priorState', 'changeKind', 'manifestBaseRevision'
   ])
   const u = unknownKeys(value, allowed, ctx, prefix)
   if (!u.ok) return u
@@ -462,6 +532,36 @@ export function validateReviewTarget(value: unknown, ctx: CorrelationContext, pr
     return refuse('ValueOutOfRange', ctx, { field: `${prefix}/priorState`, detail: 'invalid priorState' })
   }
   out.priorState = priorState
+  if (value.changeKind !== undefined) {
+    if (value.changeKind !== 'modify' && value.changeKind !== 'add' && value.changeKind !== 'delete') {
+      return refuse('ValueOutOfRange', ctx, { field: `${prefix}/changeKind`, detail: 'invalid changeKind' })
+    }
+    out.changeKind = value.changeKind
+  }
+  if (value.manifestBaseRevision !== undefined) {
+    if (typeof value.manifestBaseRevision !== 'number' || !Number.isInteger(value.manifestBaseRevision) || value.manifestBaseRevision < 0) {
+      return refuse('InvalidArgument', ctx, { field: `${prefix}/manifestBaseRevision`, detail: 'invalid manifestBaseRevision' })
+    }
+    out.manifestBaseRevision = value.manifestBaseRevision
+  }
+  if (out.changeKind === 'add') {
+    if (out.priorState !== 'absent' || out.baseRevision !== 0 || out.graphHash !== GIT_ABSENT_GRAPH_HASH || out.path === undefined || out.manifestBaseRevision !== undefined) {
+      return refuse('InvalidArgument', ctx, { field: prefix, detail: 'invalid add target sentinel fields' })
+    }
+    if (!new RegExp(`^${GIT_PENDING_DOCUMENT_ID_PREFIX}[a-f0-9]{24}$`).test(out.documentId)) {
+      return refuse('InvalidArgument', ctx, { field: `${prefix}/documentId`, detail: 'invalid synthetic add documentId' })
+    }
+  } else if (out.changeKind === 'delete') {
+    if (out.priorState !== 'existing' || out.path === undefined || out.manifestBaseRevision === undefined || out.candidateGraphHash !== GIT_ABSENT_GRAPH_HASH) {
+      return refuse('InvalidArgument', ctx, { field: prefix, detail: 'invalid delete target fields' })
+    }
+  } else if (out.changeKind === 'modify') {
+    if (out.priorState !== 'existing' || out.path === undefined || out.manifestBaseRevision !== undefined) {
+      return refuse('InvalidArgument', ctx, { field: prefix, detail: 'invalid modify target fields' })
+    }
+  } else {
+    if (out.manifestBaseRevision !== undefined) return refuse('InvalidArgument', ctx, { field: `${prefix}/manifestBaseRevision`, detail: 'manifestBaseRevision requires changeKind delete' })
+  }
   return ok(out)
 }
 
@@ -619,9 +719,9 @@ function checkCandidateBounds(
   }
 }
 
-export function validatePendingReview(value: unknown, ctx: CorrelationContext): Outcome<PendingReview> {
+export function validatePendingReview(value: unknown, ctx: CorrelationContext, opts: { expectedFence?: AgentFenceReviewBinding; requireFence?: boolean } = {}): Outcome<PendingReview> {
   if (!isPlainObject(value)) return refuse('InvalidArgument', ctx, { field: '/pendingReview', detail: 'expected PendingReview object' })
-  const keys = ['reviewId', 'projectId', 'origin', 'actingAgent', 'target', 'candidateChange', 'createdAt', 'expiresAt', 'status', 'fence', 'fenceScope']
+  const keys = ['reviewId', 'projectId', 'origin', 'actingAgent', 'target', 'candidateChange', 'createdAt', 'expiresAt', 'status', 'fence']
   const required = ['reviewId', 'projectId', 'origin', 'actingAgent', 'target', 'candidateChange', 'createdAt', 'expiresAt', 'status']
   const u = unknownKeys(value, new Set(keys), ctx, '/pendingReview')
   if (!u.ok) return u
@@ -664,16 +764,10 @@ export function validatePendingReview(value: unknown, ctx: CorrelationContext): 
     if (!f.ok) return refuse(f.refusal.name, ctx, { field: f.refusal.field ?? '/pendingReview/fence', detail: f.refusal.detail })
     fence = f.value
   }
-  let fenceScope: AgentFenceScopeSnapshot | undefined
-  if (value.fenceScope !== undefined) {
-    if (!isPlainObject(value.fenceScope) || !Array.isArray(value.fenceScope.files) || !Array.isArray(value.fenceScope.derived)) return refuse('InvalidArgument', ctx, { field: '/pendingReview/fenceScope' })
-    fenceScope = value.fenceScope as unknown as AgentFenceScopeSnapshot
-  }
-  if (fence?.active && fenceScope === undefined) return refuse('MissingField', ctx, { field: '/pendingReview/fenceScope' })
-  if (fence && !fence.active && fenceScope !== undefined) return refuse('InvalidArgument', ctx, { field: '/pendingReview/fenceScope', detail: 'inactive fence must omit fenceScope' })
+  if (opts.requireFence && (!fence || !fence.active)) return refuse('MissingField', ctx, { field: '/pendingReview/fence' })
+  if (opts.expectedFence && (!fence || !agentFenceReviewBindingsEqual(fence, opts.expectedFence))) return refuse('InvalidArgument', ctx, { field: '/pendingReview/fence' })
   return ok({
     ...(fence !== undefined ? { fence } : {}),
-    ...(fenceScope !== undefined ? { fenceScope } : {}),
     reviewId: reviewId.value,
     projectId: value.projectId,
     origin: origin.value,
@@ -709,10 +803,10 @@ export function assertPendingReviewCapacity(currentCount: unknown, ctx: Correlat
   return ok(true)
 }
 
-export function validateReviewStageRequest(value: unknown, ctx: CorrelationContext): Outcome<ReviewStageRequest> {
+export function validateReviewStageRequest(value: unknown, ctx: CorrelationContext, opts: { expectedFence?: AgentFenceReviewBinding; requireFence?: boolean } = {}): Outcome<ReviewStageRequest> {
   if (!isPlainObject(value)) return refuse('InvalidArgument', ctx, { field: '/', detail: 'expected stage request' })
   const allowed = new Set([
-    'projectId', 'origin', 'actingAgent', 'target', 'candidateChange', 'createdAt', 'expiresAt', 'correlationId', 'requestId', 'fence', 'fenceScope'
+    'projectId', 'origin', 'actingAgent', 'target', 'candidateChange', 'createdAt', 'expiresAt', 'correlationId', 'requestId', 'fence'
   ])
   const u = unknownKeys(value, allowed, ctx, '')
   if (!u.ok) return u
@@ -749,16 +843,10 @@ export function validateReviewStageRequest(value: unknown, ctx: CorrelationConte
     if (!f.ok) return refuse(f.refusal.name, ctx, { field: f.refusal.field ?? '/fence', detail: f.refusal.detail })
     fence = f.value
   }
-  let fenceScope: AgentFenceScopeSnapshot | undefined
-  if (value.fenceScope !== undefined) {
-    if (!isPlainObject(value.fenceScope) || !Array.isArray(value.fenceScope.files) || !Array.isArray(value.fenceScope.derived)) return refuse('InvalidArgument', ctx, { field: '/fenceScope' })
-    fenceScope = value.fenceScope as unknown as AgentFenceScopeSnapshot
-  }
-  if (fence?.active && fenceScope === undefined) return refuse('MissingField', ctx, { field: '/fenceScope' })
-  if (fence && !fence.active && fenceScope !== undefined) return refuse('InvalidArgument', ctx, { field: '/fenceScope', detail: 'inactive fence must omit fenceScope' })
+  if (opts.requireFence && (!fence || !fence.active)) return refuse('MissingField', ctx, { field: '/fence' })
+  if (opts.expectedFence && (!fence || !agentFenceReviewBindingsEqual(fence, opts.expectedFence))) return refuse('InvalidArgument', ctx, { field: '/fence' })
   const out: ReviewStageRequest = {
     ...(fence !== undefined ? { fence } : {}),
-    ...(fenceScope !== undefined ? { fenceScope } : {}),
     projectId: value.projectId,
     origin: origin.value,
     actingAgent: actingAgent.value,
@@ -870,6 +958,271 @@ export function validateReviewStageReply(
   }
   if (typeof value.requestId === 'string') reply.requestId = value.requestId
   return ok(reply)
+}
+
+export function validateReviewStageDelivery(value: unknown, ctx: CorrelationContext): Outcome<ReviewStageDelivery> {
+  if (value === undefined || value === null) return refuse('NotAuthorized', ctx, { field: '/delivery', detail: 'trusted delivery provenance required' })
+  if (!isPlainObject(value)) return refuse('InvalidArgument', ctx, { field: '/delivery', detail: 'expected delivery object' })
+  const allowed = new Set(['producerModule', 'principalId', 'transport', 'principalKind', 'roles', 'sessionId', 'origin', 'verified'])
+  const u = unknownKeys(value, allowed, ctx, '/delivery')
+  if (!u.ok) return u
+  for (const k of ['producerModule', 'principalId', 'transport', 'principalKind', 'roles', 'origin']) {
+    if (!Object.prototype.hasOwnProperty.call(value, k) || value[k] === undefined) return refuse('NotAuthorized', ctx, { field: `/delivery/${k}`, detail: 'trusted delivery metadata missing' })
+  }
+  if (value.verified !== true) return refuse('NotAuthorized', ctx, { field: '/delivery/verified', detail: 'host-verified delivery provenance required' })
+  const producer = boundedString(value.producerModule, ctx, '/delivery/producerModule', 64)
+  if (!producer.ok) return producer
+  if (!['emerald-git', 'emerald-editor', 'emerald-intelligence', 'emerald-refactor', 'emerald-tests'].includes(producer.value)) return refuse('InvalidArgument', ctx, { field: '/delivery/producerModule', detail: 'unknown trusted producer module' })
+  const principal = boundedString(value.principalId, ctx, '/delivery/principalId', 128)
+  if (!principal.ok) return principal
+  const transport = boundedString(value.transport, ctx, '/delivery/transport', 32)
+  if (!transport.ok) return transport
+  if (!['stdio', 'http', 'window', 'mcp', 'ui'].includes(transport.value)) return refuse('ValueOutOfRange', ctx, { field: '/delivery/transport' })
+  if (value.principalKind !== 'human' && value.principalKind !== 'agent') return refuse('ValueOutOfRange', ctx, { field: '/delivery/principalKind' })
+  if (!Array.isArray(value.roles) || value.roles.length === 0 || value.roles.length > 8) return refuse('InvalidArgument', ctx, { field: '/delivery/roles' })
+  if (new Set(value.roles).size !== value.roles.length) return refuse('InvalidArgument', ctx, { field: '/delivery/roles', detail: 'duplicate roles' })
+  const roles: string[] = []
+  for (let i = 0; i < value.roles.length; i += 1) {
+    if (typeof value.roles[i] !== 'string' || !['guest', 'user', 'admin'].includes(value.roles[i] as string)) return refuse('ValueOutOfRange', ctx, { field: `/delivery/roles/${i}` })
+    roles.push(value.roles[i] as string)
+  }
+  if (value.principalKind === 'agent' && roles.length > 0) return refuse('InvalidArgument', ctx, { field: '/delivery/roles', detail: 'agent roles must be empty' })
+  if (value.sessionId !== undefined) {
+    if (typeof value.sessionId !== 'string') return refuse('InvalidArgument', ctx, { field: '/delivery/sessionId' })
+    const sid = boundedString(value.sessionId, ctx, '/delivery/sessionId', 128)
+    if (!sid.ok) return sid
+  }
+  if (value.origin !== 'llm' && value.origin !== 'mcp' && value.origin !== 'human') return refuse('ValueOutOfRange', ctx, { field: '/delivery/origin' })
+  if (value.origin === 'human' && value.principalKind !== 'human') return refuse('InvalidArgument', ctx, { field: '/delivery/origin', detail: 'human origin requires human principal' })
+  return ok({
+    producerModule: producer.value,
+    principalId: principal.value,
+    transport: transport.value,
+    principalKind: value.principalKind,
+    roles,
+    ...(typeof value.sessionId === 'string' ? { sessionId: value.sessionId } : {}),
+    origin: value.origin,
+    verified: true
+  })
+}
+
+const REGISTERED_GIT_SYNC_LANGUAGES = ['typescript', 'javascript'] as const
+function validateGitCandidateGraph(value: unknown, pathValue: string, language: unknown, contentHash: unknown, ctx: CorrelationContext, field: string): Outcome<true> {
+  if (!isPlainObject(value)) return refuse('InvalidArgument', ctx, { field })
+  if (value.schema !== 'emerald-code-graph/1' || value.documentType !== 'source-file') return refuse('InvalidArgument', ctx, { field })
+  if (!isPlainObject(value.file) || value.file.path !== pathValue || typeof value.file.language !== 'string') return refuse('InvalidArgument', ctx, { field: `${field}/file` })
+  if (typeof language === 'string' && value.file.language !== language) return refuse('InvalidArgument', ctx, { field: '/language', detail: 'language must equal candidateGraph.language' })
+  const f = value.file
+  for (const k of Object.keys(f)) if (!['path', 'language', 'contentHash', 'finalNewline', 'lineCount', 'originalEol', 'adapterVersion'].includes(k)) return refuse('UnknownField', ctx, { field: `${field}/file/${k}` })
+  for (const k of ['contentHash', 'finalNewline', 'lineCount', 'originalEol', 'adapterVersion']) if (!Object.prototype.hasOwnProperty.call(f, k)) return refuse('MissingField', ctx, { field: `${field}/file/${k}` })
+  if (typeof f.contentHash !== 'string' || !/^[a-f0-9]{64}$/.test(f.contentHash)) return refuse('InvalidArgument', ctx, { field: `${field}/file/contentHash` })
+  if (typeof f.finalNewline !== 'boolean' || typeof f.lineCount !== 'number' || !Number.isInteger(f.lineCount) || f.lineCount < 0 || (f.originalEol !== 'lf' && f.originalEol !== 'crlf') || typeof f.adapterVersion !== 'string') return refuse('InvalidArgument', ctx, { field: `${field}/file` })
+  if (!isPlainObject(value.root) || value.root.id !== 'f:root' || !isPlainObject(value.root.value) || value.root.value.kind !== 'file' || value.root.value.schema !== 'emerald-code-graph/1' || value.root.value.path !== pathValue || value.root.value.language !== f.language) return refuse('InvalidArgument', ctx, { field: `${field}/root` })
+  for (const arr of ['blocks', 'lines', 'declarations', 'invocations', 'relations']) if (!Array.isArray(value[arr])) return refuse('InvalidArgument', ctx, { field: `${field}/${arr}` })
+  if (contentHash !== undefined) {
+    if (typeof contentHash !== 'string' || !/^[a-f0-9]{64}$/.test(contentHash)) return refuse('InvalidArgument', ctx, { field: '/candidateChange/candidateGraphHash' })
+    let computed = ''
+    try { computed = createHash('sha256').update(canonicalJsonString(value), 'utf8').digest('hex') } catch { return refuse('InvalidArgument', ctx, { field }) }
+    if (computed !== contentHash) return refuse('InvalidArgument', ctx, { field: '/candidateChange/candidateGraphHash', detail: 'candidateGraphHash does not match candidateGraph' })
+  }
+  return ok(true)
+}
+
+export function validateGitReviewCandidate(value: unknown, ctx: CorrelationContext): Outcome<GitReviewCandidate> {
+  if (!isPlainObject(value)) return refuse('InvalidArgument', ctx, { field: '/candidateChange' })
+  const kind = value.candidateKind
+  if (kind !== 'git-import-modify' && kind !== 'git-import-add' && kind !== 'git-import-delete') return refuse('ValueOutOfRange', ctx, { field: '/candidateChange/candidateKind' })
+  const pid = validateGitProfileId(value.profileId, ctx, '/candidateChange/profileId'); if (!pid.ok) return pid
+  if (typeof value.projectId !== 'string' || !PROJECT_ID_RE.test(value.projectId)) return refuse('InvalidArgument', ctx, { field: '/candidateChange/projectId' })
+  if (kind === 'git-import-modify') {
+    const allowed = new Set(['candidateKind', 'profileId', 'projectId', 'files'])
+    if (Object.keys(value).some((k) => !allowed.has(k))) return refuse('UnknownField', ctx, { field: '/candidateChange' })
+    const files = value.files
+    if (!Array.isArray(files) || files.length === 0 || files.length > limitValue('MAX_GIT_SYNC_FILES')) return refuse('OversizeInput', ctx, { field: '/candidateChange/files' })
+    const seen = new Set<string>(); const outFiles: GitImportModifyCandidate['files'][number][] = []
+    for (let i = 0; i < files.length; i += 1) {
+      const f = files[i]; const ff = `/candidateChange/files/${i}`
+      if (!isPlainObject(f)) return refuse('InvalidArgument', ctx, { field: ff })
+      for (const k of Object.keys(f)) if (!['path', 'documentId', 'baseRevision', 'graphHash', 'candidateGraphHash', 'candidateGraph'].includes(k)) return refuse('UnknownField', ctx, { field: `${ff}/${k}` })
+      const p = validateGitWorktreePath(f.path, ctx, `${ff}/path`); if (!p.ok) return p
+      if (seen.has(p.value)) return refuse('InvalidArgument', ctx, { field: `${ff}/path`, detail: 'duplicate path' })
+      seen.add(p.value)
+      const doc = boundedString(f.documentId, ctx, `${ff}/documentId`, 128); if (!doc.ok) return doc
+      if (typeof f.baseRevision !== 'number' || !Number.isInteger(f.baseRevision) || f.baseRevision < 0) return refuse('InvalidArgument', ctx, { field: `${ff}/baseRevision` })
+      for (const k of ['graphHash', 'candidateGraphHash'] as const) if (typeof f[k] !== 'string' || f[k].length === 0 || f[k].length > 128) return refuse('InvalidArgument', ctx, { field: `${ff}/${k}` })
+      const g = validateGitCandidateGraph(f.candidateGraph, p.value, undefined, f.candidateGraphHash, ctx, `${ff}/candidateGraph`); if (!g.ok) return g
+      outFiles.push({ path: p.value, documentId: doc.value, baseRevision: f.baseRevision, graphHash: f.graphHash as string, candidateGraphHash: f.candidateGraphHash as string, candidateGraph: f.candidateGraph as unknown as GitImportModifyCandidate['files'][number]['candidateGraph'] })
+    }
+    return ok({ candidateKind: kind, profileId: pid.value, projectId: value.projectId, files: outFiles })
+  }
+  if (kind === 'git-import-add') {
+    const allowed = new Set(['candidateKind', 'profileId', 'projectId', 'path', 'language', 'title', 'tags', 'manifestBaseRevision', 'candidateGraphHash', 'candidateGraph'])
+    for (const k of Object.keys(value)) if (!allowed.has(k)) return refuse('UnknownField', ctx, { field: `/candidateChange/${k}` })
+    for (const k of ['path', 'language', 'title', 'tags', 'manifestBaseRevision', 'candidateGraphHash', 'candidateGraph']) if (!Object.prototype.hasOwnProperty.call(value, k)) return refuse('MissingField', ctx, { field: `/candidateChange/${k}` })
+    const p = validateGitWorktreePath(value.path, ctx, '/candidateChange/path'); if (!p.ok) return p
+    const lang = boundedString(value.language, ctx, '/candidateChange/language', 64); if (!lang.ok) return lang
+    if (!(REGISTERED_GIT_SYNC_LANGUAGES as readonly string[]).includes(lang.value)) return refuse('UnsupportedLanguage', ctx, { field: '/candidateChange/language' })
+    const title = boundedString(value.title, ctx, '/candidateChange/title', limitValue('MAX_TITLE_CHARS')); if (!title.ok) return title
+    if (!Array.isArray(value.tags) || value.tags.length > 64) return refuse('OversizeInput', ctx, { field: '/candidateChange/tags' })
+    const tags: string[] = []; const seenTags = new Set<string>()
+    for (let i = 0; i < value.tags.length; i += 1) {
+      const tag = value.tags[i]
+      if (typeof tag !== 'string' || tag.length === 0 || tag.length > 128) return refuse('InvalidArgument', ctx, { field: `/candidateChange/tags/${i}` })
+      if (isReservedGitAuthorityTag(tag)) return refuse('InvalidArgument', ctx, { field: '/tags', detail: 'reserved authority tag is not allowed' })
+      if (seenTags.has(tag)) return refuse('InvalidArgument', ctx, { field: `/candidateChange/tags/${i}` })
+      seenTags.add(tag); tags.push(tag)
+    }
+    if (typeof value.manifestBaseRevision !== 'number' || !Number.isInteger(value.manifestBaseRevision) || value.manifestBaseRevision < 0) return refuse('InvalidArgument', ctx, { field: '/candidateChange/manifestBaseRevision' })
+    if (typeof value.candidateGraphHash !== 'string' || value.candidateGraphHash.length === 0 || value.candidateGraphHash.length > 128) return refuse('InvalidArgument', ctx, { field: '/candidateChange/candidateGraphHash' })
+    const g = validateGitCandidateGraph(value.candidateGraph, p.value, lang.value, value.candidateGraphHash, ctx, '/candidateChange/candidateGraph'); if (!g.ok) return g
+    return ok({ candidateKind: kind, profileId: pid.value, projectId: value.projectId, path: p.value, language: lang.value, title: title.value, tags, manifestBaseRevision: value.manifestBaseRevision, candidateGraphHash: value.candidateGraphHash, candidateGraph: value.candidateGraph as unknown as GitImportAddCandidate['candidateGraph'] })
+  }
+  const allowed = new Set(['candidateKind', 'profileId', 'projectId', 'path', 'documentId', 'baseRevision', 'graphHash', 'candidateGraphHash', 'manifestBaseRevision'])
+  for (const k of Object.keys(value)) if (!allowed.has(k)) return refuse('UnknownField', ctx, { field: `/candidateChange/${k}` })
+  for (const k of ['path', 'documentId', 'baseRevision', 'graphHash', 'candidateGraphHash', 'manifestBaseRevision']) if (!Object.prototype.hasOwnProperty.call(value, k)) return refuse('MissingField', ctx, { field: `/candidateChange/${k}` })
+  const p = validateGitWorktreePath(value.path, ctx, '/candidateChange/path'); if (!p.ok) return p
+  const doc = boundedString(value.documentId, ctx, '/candidateChange/documentId', 128); if (!doc.ok) return doc
+  if (typeof value.baseRevision !== 'number' || !Number.isInteger(value.baseRevision) || value.baseRevision < 0) return refuse('InvalidArgument', ctx, { field: '/candidateChange/baseRevision' })
+  if (typeof value.graphHash !== 'string' || value.graphHash.length === 0 || value.graphHash.length > 128) return refuse('InvalidArgument', ctx, { field: '/candidateChange/graphHash' })
+  if (value.candidateGraphHash !== GIT_ABSENT_GRAPH_HASH) return refuse('InvalidArgument', ctx, { field: '/candidateChange/candidateGraphHash' })
+  if (typeof value.manifestBaseRevision !== 'number' || !Number.isInteger(value.manifestBaseRevision) || value.manifestBaseRevision < 0) return refuse('InvalidArgument', ctx, { field: '/candidateChange/manifestBaseRevision' })
+  return ok({ candidateKind: kind, profileId: pid.value, projectId: value.projectId, path: p.value, documentId: doc.value, baseRevision: value.baseRevision, graphHash: value.graphHash, candidateGraphHash: GIT_ABSENT_GRAPH_HASH, manifestBaseRevision: value.manifestBaseRevision } as GitImportDeleteCandidate)
+}
+
+function sameTargetPath(target: ReviewTarget, pathValue: string): boolean { return target.path === pathValue }
+
+export function validateReviewTargetsForGitCandidate(targets: readonly ReviewTarget[], candidate: GitReviewCandidate, ctx: CorrelationContext): Outcome<true> {
+  if (!Array.isArray(targets)) return refuse('InvalidArgument', ctx, { field: '/targets' })
+  if (candidate.candidateKind === 'git-import-modify') {
+    if (targets.length !== candidate.files.length) return refuse('InvalidArgument', ctx, { field: '/target', detail: 'modify target/file count mismatch' })
+    const seen = new Set<string>()
+    for (let i = 0; i < targets.length; i += 1) {
+      const t = validateReviewTarget(targets[i], ctx, `/target/${i}`); if (!t.ok) return t
+      const f = candidate.files[i]!
+      if (t.value.changeKind !== 'modify' || t.value.priorState !== 'existing' || t.value.path === undefined || !sameTargetPath(t.value, f.path) || t.value.documentId !== f.documentId || t.value.baseRevision !== f.baseRevision || t.value.graphHash !== f.graphHash || t.value.candidateGraphHash !== f.candidateGraphHash || t.value.manifestBaseRevision !== undefined) {
+        return refuse('InvalidArgument', ctx, { field: `/target/${i}`, detail: 'modify target does not match candidate file' })
+      }
+      if (seen.has(f.path)) return refuse('InvalidArgument', ctx, { field: `/target/${i}/path`, detail: 'duplicate target path' })
+      seen.add(f.path)
+    }
+    return ok(true)
+  }
+  if (targets.length !== 1) return refuse('InvalidArgument', ctx, { field: '/target', detail: 'add/delete requires exactly one target' })
+  const t = validateReviewTarget(targets[0], ctx, '/target/0'); if (!t.ok) return t
+  if (candidate.candidateKind === 'git-import-add') {
+    const expectedId = gitPendingDocumentId(candidate.projectId, candidate.path)
+    if (t.value.changeKind !== 'add' || t.value.priorState !== 'absent' || t.value.path !== candidate.path || t.value.documentId !== expectedId || t.value.baseRevision !== 0 || t.value.graphHash !== GIT_ABSENT_GRAPH_HASH || t.value.candidateGraphHash !== candidate.candidateGraphHash || t.value.manifestBaseRevision !== undefined) {
+      return refuse('InvalidArgument', ctx, { field: '/target/0', detail: 'add target does not match candidate' })
+    }
+    return ok(true)
+  }
+  if (t.value.changeKind !== 'delete' || t.value.priorState !== 'existing' || t.value.path !== candidate.path || t.value.documentId !== candidate.documentId || t.value.baseRevision !== candidate.baseRevision || t.value.graphHash !== candidate.graphHash || t.value.candidateGraphHash !== GIT_ABSENT_GRAPH_HASH || t.value.manifestBaseRevision !== candidate.manifestBaseRevision) {
+    return refuse('InvalidArgument', ctx, { field: '/target/0', detail: 'delete target does not match candidate' })
+  }
+  return ok(true)
+}
+
+export function validateGitReviewStageRequest(value: unknown, ctx: CorrelationContext, opts: { expectedFence?: AgentFenceReviewBinding; requireFence?: boolean } = {}): Outcome<{ request: ReviewStageRequest; candidate: GitReviewCandidate }> {
+  const req = validateReviewStageRequest(value, ctx)
+  if (!req.ok) return req
+  if (opts.requireFence && !req.value.fence) return refuse('MissingField', ctx, { field: '/fence' })
+  if (req.value.fence && !req.value.fence.active) return refuse('InvalidArgument', ctx, { field: '/fence' })
+  if (opts.expectedFence && (!req.value.fence || !agentFenceReviewBindingsEqual(req.value.fence, opts.expectedFence))) return refuse('InvalidArgument', ctx, { field: '/fence' })
+  if (req.value.actingAgent.tool !== 'emerald.git.import_apply') return refuse('InvalidArgument', ctx, { field: '/actingAgent/tool' })
+  const cand = validateGitReviewCandidate(req.value.candidateChange, ctx)
+  if (!cand.ok) return cand
+  if (cand.value.projectId !== req.value.projectId) return refuse('InvalidArgument', ctx, { field: '/candidateChange/projectId', detail: 'candidate projectId must equal stage request projectId' })
+  const targets = validateReviewTargetsForGitCandidate(req.value.target, cand.value, ctx)
+  if (!targets.ok) return targets
+  return ok({ request: req.value, candidate: cand.value })
+}
+
+export function validateGitReviewCandidateKind(value: unknown, ctx: CorrelationContext): Outcome<GitReviewCandidateKind> {
+  if (typeof value !== 'string') return refuse('InvalidArgument', ctx, { field: '/candidateKind' })
+  if (!(GIT_REVIEW_CANDIDATE_KINDS as readonly string[]).includes(value)) return refuse('ValueOutOfRange', ctx, { field: '/candidateKind' })
+  return ok(value as GitReviewCandidateKind)
+}
+export function isExplicitHumanStagingTool(value: unknown, ctx: CorrelationContext): Outcome<boolean> {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 128) return refuse('InvalidArgument', ctx, { field: '/tool' })
+  return ok(EXPLICIT_HUMAN_STAGING_TOOLS.includes(value))
+}
+export function validateReviewTargetDeletionExtension(value: unknown, ctx: CorrelationContext): Outcome<{ changeKind: 'delete'; path: string; manifestBaseRevision: number }> {
+  const t = validateReviewTarget(value, ctx, '/target')
+  if (!t.ok) return t
+  if (t.value.changeKind !== 'delete' || t.value.priorState !== 'existing' || t.value.path === undefined || t.value.manifestBaseRevision === undefined || t.value.candidateGraphHash !== GIT_ABSENT_GRAPH_HASH) {
+    return refuse('InvalidArgument', ctx, { field: '/target', detail: 'delete target extension fields invalid' })
+  }
+  return ok({ changeKind: 'delete' as const, path: t.value.path, manifestBaseRevision: t.value.manifestBaseRevision })
+}
+export function validateGitImportStageResult(value: unknown, ctx: CorrelationContext): Outcome<GitImportStageResult> {
+  if (!isPlainObject(value)) return refuse('InvalidArgument', ctx, { field: '/' })
+  const allowed = new Set(['status', 'profileId', 'projectId', 'items', 'stagedCount', 'zeroAuthorityMutation', 'correlationId', 'requestId'])
+  const u = unknownKeys(value, allowed, ctx, '')
+  if (!u.ok) return u
+  const miss = missingRequired(value, ['status', 'profileId', 'projectId', 'items', 'stagedCount', 'zeroAuthorityMutation', 'correlationId'], ctx, '')
+  if (!miss.ok) return miss
+  if (value.status !== 'review-required') return refuse('ValueOutOfRange', ctx, { field: '/status' })
+  const pid = validateGitProfileId(value.profileId, ctx, '/profileId'); if (!pid.ok) return pid
+  if (typeof value.projectId !== 'string' || !PROJECT_ID_RE.test(value.projectId)) return refuse('InvalidArgument', ctx, { field: '/projectId' })
+  if (!Array.isArray(value.items) || value.items.length === 0 || value.items.length > limitValue('MAX_GIT_SYNC_FILES')) return refuse('OversizeInput', ctx, { field: '/items' })
+  const items: GitImportStageItemResult[] = []
+  for (let i = 0; i < value.items.length; i += 1) {
+    const it = value.items[i]; const f = `/items/${i}`
+    if (!isPlainObject(it)) return refuse('InvalidArgument', ctx, { field: f })
+    const ia = new Set(['candidateKind', 'paths', 'status', 'reviewId', 'highlights', 'targets', 'expiresAt'])
+    for (const k of Object.keys(it)) if (!ia.has(k)) return refuse('UnknownField', ctx, { field: `${f}/${k}` })
+    for (const k of ['candidateKind', 'paths', 'status', 'reviewId', 'highlights', 'targets', 'expiresAt']) if (!Object.prototype.hasOwnProperty.call(it, k)) return refuse('MissingField', ctx, { field: `${f}/${k}` })
+    const kind = validateGitReviewCandidateKind(it.candidateKind, ctx); if (!kind.ok) return kind
+    if (!Array.isArray(it.paths) || it.paths.length === 0 || it.paths.length > limitValue('MAX_GIT_SYNC_FILES')) return refuse('OversizeInput', ctx, { field: `${f}/paths` })
+    const paths: string[] = []; const seen = new Set<string>()
+    for (let j = 0; j < it.paths.length; j += 1) {
+      const p = validateGitWorktreePath(it.paths[j], ctx, `${f}/paths/${j}`); if (!p.ok) return p
+      if (seen.has(p.value)) return refuse('InvalidArgument', ctx, { field: `${f}/paths/${j}`, detail: 'duplicate path' })
+      seen.add(p.value); paths.push(p.value)
+    }
+    if (it.status !== 'review-required') return refuse('ValueOutOfRange', ctx, { field: `${f}/status` })
+    const rid = validateReviewId(it.reviewId, ctx); if (!rid.ok) return rid
+    const hl = validateHighlightList(it.highlights, ctx, `${f}/highlights`); if (!hl.ok) return hl
+    const tg = validateTargetList(it.targets, ctx, `${f}/targets`); if (!tg.ok) return tg
+    const expectedTargets = kind.value === 'git-import-modify' ? paths.length : 1
+    if (tg.value.length !== expectedTargets) return refuse('InvalidArgument', ctx, { field: `${f}/targets`, detail: 'target count inconsistent with candidate kind' })
+    const expectedKind = kind.value === 'git-import-modify' ? 'modify' : kind.value === 'git-import-add' ? 'add' : 'delete'
+    for (let j = 0; j < tg.value.length; j += 1) {
+      if (tg.value[j]!.changeKind !== expectedKind) return refuse('InvalidArgument', ctx, { field: `${f}/targets/${j}/changeKind` })
+      if (kind.value === 'git-import-modify' && tg.value[j]!.path !== paths[j]) return refuse('InvalidArgument', ctx, { field: `${f}/targets/${j}/path` })
+      if (kind.value !== 'git-import-modify' && tg.value[j]!.path !== paths[0]) return refuse('InvalidArgument', ctx, { field: `${f}/targets/${j}/path` })
+    }
+    const ex = validateTimestamp(it.expiresAt, `${f}/expiresAt`, ctx); if (!ex.ok) return ex
+    items.push({ candidateKind: kind.value, paths, status: 'review-required', reviewId: rid.value, highlights: hl.value, targets: tg.value, expiresAt: ex.value })
+  }
+  if (typeof value.stagedCount !== 'number' || !Number.isInteger(value.stagedCount) || value.stagedCount !== items.length) return refuse('InvalidArgument', ctx, { field: '/stagedCount' })
+  if (value.zeroAuthorityMutation !== true) return refuse('ValueOutOfRange', ctx, { field: '/zeroAuthorityMutation' })
+  const corr = validateId('correlation', value.correlationId, ctx); if (!corr.ok) return corr
+  let requestId: string | undefined
+  if (value.requestId !== undefined) { if (typeof value.requestId !== 'string') return refuse('InvalidArgument', ctx, { field: '/requestId' }); const r = validateId('request', value.requestId, ctx); if (!r.ok) return r; requestId = r.value }
+  return ok({ status: 'review-required', profileId: pid.value, projectId: value.projectId, items, stagedCount: value.stagedCount, zeroAuthorityMutation: true, correlationId: corr.value, ...(requestId !== undefined ? { requestId } : {}) })
+}
+
+export function evaluateHumanSelfApproval(input: ReviewSelfApprovalInput, ctx: CorrelationContext): Outcome<boolean> {
+  if (!isPlainObject(input)) return refuse('NotAuthorized', ctx, { field: 'selfApproval' })
+  const required = ['reviewOrigin', 'action', 'tool', 'candidateKind', 'actingAgentPrincipalId', 'actingAgentKind', 'delivery']
+  if (required.some((k) => !Object.prototype.hasOwnProperty.call(input, k))) return refuse('NotAuthorized', ctx, { field: 'selfApproval' })
+  if (!ALLOW_SAME_HUMAN_APPROVAL) return refuse('NotAuthorized', ctx, { field: 'selfApproval' })
+  if (!EXPLICIT_HUMAN_STAGING_TOOLS.includes(input.tool)) return refuse('NotAuthorized', ctx, { field: 'selfApproval/tool' })
+  if (input.reviewOrigin !== 'human') return refuse('NotAuthorized', ctx, { field: 'selfApproval/reviewOrigin' })
+  const actions = (REVIEW_POLICY as any).explicitHumanStaging?.appliesToActions as readonly string[] | undefined
+  if (actions && !actions.includes(input.action)) return refuse('NotAuthorized', ctx, { field: 'selfApproval/action' })
+  if (input.candidateKind === null || !(GIT_REVIEW_CANDIDATE_KINDS as readonly string[]).includes(input.candidateKind)) return refuse('NotAuthorized', ctx, { field: 'selfApproval/candidateKind' })
+  if (input.actingAgentKind !== 'human') return refuse('NotAuthorized', ctx, { field: 'selfApproval/actingAgentKind' })
+  if (typeof input.actingAgentPrincipalId !== 'string' || input.actingAgentPrincipalId.length === 0) return refuse('NotAuthorized', ctx, { field: 'selfApproval/actingAgentPrincipalId' })
+  const delivery = validateReviewStageDelivery(input.delivery, ctx)
+  if (!delivery.ok) return delivery.refusal.name === 'NotAuthorized' ? refuse('NotAuthorized', ctx, { field: 'selfApproval/delivery' }) : delivery as Outcome<never>
+  const d = delivery.value
+  if (d.principalKind !== 'human' || d.transport !== 'window' || !d.roles.includes('admin') || typeof d.sessionId !== 'string' || d.sessionId.length === 0 || d.origin !== 'human' || d.verified !== true || d.principalId !== input.actingAgentPrincipalId) {
+    return refuse('NotAuthorized', ctx, { field: 'selfApproval/delivery' })
+  }
+  if (d.producerModule !== 'emerald-git') return refuse('NotAuthorized', ctx, { field: 'selfApproval/delivery/producerModule' })
+  return ok(true)
 }
 
 export function validateReviewComment(value: unknown, ctx: CorrelationContext): Outcome<string | undefined> {
@@ -994,7 +1347,8 @@ export function validateReviewBulkSnapshot(value: unknown, ctx: CorrelationConte
 export function requireReviewActionAuthority(
   caller: TrustedCallerContext,
   action: ReviewAction | ReviewBulkAction,
-  actingAgentPrincipalId?: string
+  actingAgentPrincipalId?: string,
+  selfApproval?: ReviewSelfApprovalInput
 ): Outcome<true> {
   const ctx: CorrelationContext = {
     correlationId: typeof caller?.correlationId === 'string' && caller.correlationId.length > 0 ? caller.correlationId : 'unknown',
@@ -1033,7 +1387,10 @@ export function requireReviewActionAuthority(
     return refuse('NotAuthorized', ctx, { field: 'sessionId', detail: 'malformed session id' })
   }
   if (actingAgentPrincipalId !== undefined && caller.principal === actingAgentPrincipalId) {
-    return refuse('NotAuthorized', ctx, { field: 'actingAgent', detail: 'self-approval denied' })
+    if (selfApproval === undefined) return refuse('NotAuthorized', ctx, { field: 'actingAgent', detail: 'self-approval denied' })
+    if (selfApproval.actingAgentPrincipalId !== actingAgentPrincipalId) return refuse('NotAuthorized', ctx, { field: 'actingAgent', detail: 'self-approval principal mismatch' })
+    const approved = evaluateHumanSelfApproval(selfApproval, ctx)
+    if (!approved.ok || !approved.value) return refuse('NotAuthorized', ctx, { field: 'actingAgent', detail: 'self-approval denied' })
   }
   return ok(true)
 }

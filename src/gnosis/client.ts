@@ -36,6 +36,7 @@ import type {
 } from '../shared/emerald/ports.js'
 import { ok, refuse, type Authorship, type ClockPort, type CorrelationContext, type InvocationHandle, type Outcome, type Refusal } from '../shared/emerald/result.js'
 import { isPlainObject, validateId, validateProjectPath } from '../shared/emerald/validate.js'
+import { validateApproveStagedDeletionInput } from '../shared/emerald/git.js'
 import { validateGraph } from '../code-graph/validate.js'
 import type { SourceFileGraph } from '../code-graph/schema.js'
 import { normalizeAttestation, normalizeQueryCitation, validateQueryFilters } from './validate-query.js'
@@ -753,6 +754,12 @@ export class GnosisCodeStore implements CodeStorePort {
     const rid = validateReviewId(input.reviewId, ctx)
     if (!rid.ok) return rid
     return this.validateAndSendBatch('approveStagedBatch', '/emerald-store/approve-staged-batch', input.operations, false, { reviewId: rid.value }, { correlationId: corr.value })
+  }
+
+  async approveStagedDeletion(input: import('../shared/emerald/git.js').ApproveStagedDeletionInput): Promise<Outcome<import('../shared/emerald/git.js').StagedDeletionReceipt>> {
+    const validated = validateApproveStagedDeletionInput(input, { correlationId: isPlainObject(input) && typeof (input as any).correlationId === 'string' ? (input as any).correlationId : 'unknown' })
+    if (!validated.ok) return validated as Outcome<never>
+    return refuse('OperationUnsupported', { correlationId: validated.value.correlationId }, { subject: 'approveStagedDeletion', field: '/operation', detail: 'committed-source deletion approval route not implemented in this unit' })
   }
 
   async approvePendingFact(input: ApprovePendingFactInput): Promise<Outcome<FactView>> {

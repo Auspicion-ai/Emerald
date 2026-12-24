@@ -113,11 +113,15 @@ export function computeReviewGateMetadata(
   if (isReviewActionTool(entry.tool) && entry.reviewGated) {
     return refuse('SchemaMismatch', ctx, { subject: entry.tool, field: '/reviewGated', detail: 'review action tools are never review-gated' })
   }
-  const stageRequired = principal.reviewRequired === true &&
-    entry.reviewGated === true &&
-    (origin === 'llm' || origin === 'mcp') &&
-    (APPLIES_TO_ORIGINS as readonly string[]).includes(origin) &&
-    !isReviewActionTool(entry.tool)
+  const explicit = (REVIEW_POLICY as any).explicitHumanStaging as { tools: readonly string[]; allowSameHumanApproval: boolean; appliesToActions: readonly ['approve', 'approve-all'] }
+  const explicitHumanStaging = Array.isArray(explicit?.tools) && explicit.tools.includes(entry.tool)
+  const stageRequired = !isReviewActionTool(entry.tool) && (
+    explicitHumanStaging ||
+    (principal.reviewRequired === true &&
+      entry.reviewGated === true &&
+      (origin === 'llm' || origin === 'mcp') &&
+      (APPLIES_TO_ORIGINS as readonly string[]).includes(origin))
+  )
   const actingAgent = deepFreeze({
     principalId: principal.actorId,
     transport: principal.transport,
@@ -128,7 +132,10 @@ export function computeReviewGateMetadata(
     policyEnabled: principal.reviewRequired === true,
     reviewGated: entry.reviewGated === true,
     stageRequired,
-    actingAgent
+    actingAgent,
+    explicitHumanStaging,
+    allowSameHumanApproval: explicitHumanStaging ? explicit.allowSameHumanApproval === true : false,
+    appliesToActions: ['approve', 'approve-all'] as const
   })
   return ok(review)
 }

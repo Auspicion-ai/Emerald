@@ -18,11 +18,11 @@ import { registrationFor, schemaFor, sampleArgsFor, makeEnv, makePrincipal, prin
 const reviewId = 'rev-0123456789abcdef'
 
 describe('mcp-contract core', () => {
-  it('declares all four modules canonically, freezes entries, excludes review tools from MCP, and lists deterministically', () => {
+  it('declares all five modules canonically, freezes entries, excludes review tools from MCP, and lists deterministically', () => {
     const env = makeEnv()
     const declared = env.declareAll() as OutcomeType<any>[]
     expect(declared.every((d) => d.ok)).toBe(true)
-    expect(declared.length).toBe(4)
+    expect(declared.length).toBe(5)
     const editor = declared.find((d) => d.ok && d.value.module === 'emerald-editor')!
     if (!editor.ok) throw new Error('editor')
     expect(editor.value.entries.length).toBe(MODULE_OWNERSHIP['emerald-editor'].length)
@@ -53,7 +53,7 @@ describe('mcp-contract core', () => {
     expect(editor.value.entries.find((e: any) => e.tool === 'emerald.file.save')).toMatchObject({ reviewGated: true, mutates: true })
     expect(env.calls.length).toBe(0)
     const mcp = env.catalog.listMcp()
-    expect(mcp.length).toBe(18)
+    expect(mcp.length).toBe(TOOL_CATALOG.length - 4)
     expect(mcp.some((e) => e.tool.startsWith('emerald.review.'))).toBe(false)
     for (const e of mcp) {
       expect('handler' in (e as object)).toBe(false)
